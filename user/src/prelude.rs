@@ -10,6 +10,7 @@ pub use alloc::{
 };
 
 pub use crate::env::Args;
+pub use crate::fs::File;
 pub use crate::io::{Fd, Read, Write};
 pub use crate::process::{exit, exit_with_msg};
 pub use crate::{eprint, eprintln, print, println};

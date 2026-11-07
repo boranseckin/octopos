@@ -6,8 +6,8 @@ use core::str::Chars;
 
 use user::prelude::*;
 
-use user::fs::{MAXPATH, chdir, open};
-use user::io::{Ioctl, LineEditor, close, dup, ioctl, pipe};
+use user::fs::{MAXPATH, chdir};
+use user::io::{Ioctl, LineEditor, close, ioctl, pipe};
 use user::process::{exec, fork, wait};
 
 const MAXARGS: usize = 16;
@@ -351,47 +351,51 @@ fn run_cmd(cmd: CommandType, arena: &Arena) -> ! {
                 mode,
                 fd,
             } => {
-                close(fd).unwrap();
-                if open(file, mode).is_err() {
+                close(fd).expect("sh: redirected fd is stdin or stdout, which are open");
+                let Ok(opened) = File::open_with(file, mode) else {
                     eprintln!("sh: cannot open {}", file);
                     exit(1);
-                }
+                };
 
-                // now fd 0 or 1 points to the file
+                // The file took the lowest free fd, so now fd 0 or 1 points to it.
                 arena.node(cmd)
             }
 
             CommandType::Pipe { left, right } => {
-                let (read_fd, write_fd) = pipe().expect("sh: pipe failed");
+                let (read_file, write_file) = pipe().expect("sh: pipe failed");
 
+                // exec does not run destructors, so each child drops the pipe ends it does not use
+                // explicitly. A write end left open would keep the reader from ever seeing EOF.
                 if fork().expect("sh: fork failed") == 0 {
                     // won't read from pipe, close read side
-                    close(read_fd).unwrap();
+                    drop(read_file);
                     // close STDOUT to free fd 1
-                    close(Fd::STDOUT).unwrap();
-                    // write_fd is now copied to lowest free fd (1)
-                    dup(write_fd).unwrap();
+                    close(Fd::STDOUT).expect("sh: stdout is open");
+                    // dup the write end into the lowest free fd (1)
+                    // into_fd keeps it open after the clone
+                    write_file.try_clone().expect("sh: dup failed").into_fd();
                     // won't need the original fd anymore
-                    close(write_fd).unwrap();
+                    drop(write_file);
 
                     // exec writes to STDOUT will go to fd 1, which is now the pipe
                     arena.node(left)
                 } else if fork().expect("sh: fork failed") == 0 {
                     // won't write to pipe, close write side
-                    close(write_fd).unwrap();
+                    drop(write_file);
                     // close STDIN to free fd 0
-                    close(Fd::STDIN).unwrap();
-                    // read_fd is now copied to lowest free fd (0)
-                    dup(read_fd).unwrap();
+                    close(Fd::STDIN).expect("sh: stdin is open");
+                    // dup the read end into the lowest free fd (0)
+                    // into_fd keeps it open after the clone
+                    read_file.try_clone().expect("sh: dup failed").into_fd();
                     // won't need the original fd anymore
-                    close(read_fd).unwrap();
+                    drop(read_file);
 
                     // exec reads from STDIN will come from fd 0, which is now the pipe
                     arena.node(right)
                 } else {
-                    // parent close pipes, wait for left and right
-                    close(read_fd).unwrap();
-                    close(write_fd).unwrap();
+                    // parent closes pipes before waiting, or the right side would never see EOF
+                    drop(read_file);
+                    drop(write_file);
                     wait(&mut 0).unwrap();
                     wait(&mut 0).unwrap();
                     exit(0);

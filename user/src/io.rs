@@ -1,5 +1,6 @@
 use kernel::abi::SysError;
 
+use crate::fs::File;
 use crate::syscall::{check, check_unit, raw};
 
 pub use crate::line::LineEditor;
@@ -38,10 +39,11 @@ pub fn ioctl(fd: Fd, cmd: usize, arg: usize) -> Result<usize, SysError> {
     check(raw::ioctl(fd.as_raw(), cmd, arg))
 }
 
-pub fn pipe() -> Result<(Fd, Fd), SysError> {
+pub fn pipe() -> Result<(File, File), SysError> {
     let mut fds = [0usize; 2];
     check_unit(raw::pipe(fds.as_mut_ptr()))?;
-    Ok((Fd(fds[0]), Fd(fds[1])))
+    // SAFETY: fds are distinct and have no other owners
+    unsafe { Ok((File::from_fd(Fd(fds[0])), File::from_fd(Fd(fds[1])))) }
 }
 
 pub fn read(fd: Fd, buf: &mut [u8]) -> Result<usize, SysError> {

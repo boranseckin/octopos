@@ -439,19 +439,19 @@ fn test_seek_dup() {
 
 /// Pipes and devices have no position: seek fails with InvalidSeek.
 fn test_seek_unseekable() {
-    let (r, w) = pipe().expect("pipe");
+    let (mut r, mut w) = pipe().expect("pipe");
     assert_eq!(
-        seek(r, 0, Whence::Start),
+        r.seek(0, Whence::Start),
         Err(SysError::InvalidSeek),
         "pipe read end"
     );
     assert_eq!(
-        seek(w, 0, Whence::End),
+        w.seek(0, Whence::End),
         Err(SysError::InvalidSeek),
         "pipe write end"
     );
-    close(r).expect("close r");
-    close(w).expect("close w");
+    r.close().expect("close r");
+    w.close().expect("close w");
 
     assert_eq!(
         seek(Fd::STDIN, 0, Whence::Current),

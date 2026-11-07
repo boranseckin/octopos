@@ -63,7 +63,9 @@ fn main(_args: Args) {
 
     let mut pipes = [(Fd::STDIN, Fd::STDIN); NCPU]; // placeholder
     for slot in pipes.iter_mut() {
-        *slot = pipe().unwrap_or_else(|_| exit_with_msg("primes: pipe failed"));
+        *slot = pipe()
+            .map(|(r, w)| (r.into_fd(), w.into_fd()))
+            .unwrap_or_else(|_| exit_with_msg("primes: pipe failed"));
     }
 
     println!("[Parallel]");

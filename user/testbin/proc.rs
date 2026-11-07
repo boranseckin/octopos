@@ -3,7 +3,7 @@
 
 use user::prelude::*;
 
-use user::io::{close, pipe, read, write};
+use user::io::pipe;
 use user::process::{fork, getpid, kill, sleep, wait};
 use user::random::random;
 use user::syscall::raw;
@@ -64,24 +64,24 @@ fn test_multiple_children() {
 /// Killing a child process must cause wait to return for that child.
 /// The child sleeps in a loop; the parent kills it after a brief yield, then waits.
 fn test_kill() {
-    let (read_fd, write_fd) = pipe().expect("pipe");
+    let (mut read_file, mut write_file) = pipe().expect("pipe");
 
     let pid = fork().expect("fork");
     if pid == 0 {
         // The child signals readiness by writing a byte, then sleeps indefinitely.
-        close(read_fd).expect("child close read");
-        write(write_fd, b"r").expect("child signal ready");
-        close(write_fd).expect("child close write");
+        read_file.close().expect("child close read");
+        write_file.write(b"r").expect("child signal ready");
+        write_file.close().expect("child close write");
         loop {
             sleep(100).ok(); // sleeps until killed
         }
     }
 
     // Parent waits for the ready signal before killing.
-    close(write_fd).expect("parent close write");
+    write_file.close().expect("parent close write");
     let mut buf = [0; 1];
-    read(read_fd, &mut buf).expect("parent read ready signal");
-    close(read_fd).expect("parent close read");
+    read_file.read(&mut buf).expect("parent read ready signal");
+    read_file.close().expect("parent close read");
 
     kill(pid).expect("kill");
 

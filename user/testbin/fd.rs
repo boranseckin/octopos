@@ -39,27 +39,27 @@ fn test_dup_shared_offset() {
 /// A duped pipe write end keeps the pipe open. The reader only sees EOF once
 /// every copy of the write end has been closed.
 fn test_dup_pipe_write_end() {
-    let (read_fd, write_fd) = pipe().expect("pipe");
-    let write_fd2 = dup(write_fd).expect("dup write end");
+    let (mut read_file, write_file) = pipe().expect("pipe");
+    let mut write_file2 = write_file.try_clone().expect("dup write end");
 
-    // Close the original write end — pipe is still alive via write_fd2.
-    close(write_fd).expect("close original write end");
+    // Close the original write end — pipe is still alive via write_file2.
+    write_file.close().expect("close original write end");
 
     // Writing through the remaining copy must still work.
-    write(write_fd2, b"hello").expect("write via dup");
+    write_file2.write(b"hello").expect("write via dup");
 
     // Close the last write end — reader should now get EOF.
-    close(write_fd2).expect("close dup write end");
+    write_file2.close().expect("close dup write end");
 
     let mut buf = [0; 8];
-    let n = read(read_fd, &mut buf).expect("read data");
+    let n = read_file.read(&mut buf).expect("read data");
     assert_eq!(n, 5, "read byte count");
     assert_eq!(&buf[..n], b"hello", "read data");
 
-    let n = read(read_fd, &mut buf).expect("read at eof");
+    let n = read_file.read(&mut buf).expect("read at eof");
     assert_eq!(n, 0, "must be EOF after all write ends closed");
 
-    close(read_fd).expect("close read end");
+    read_file.close().expect("close read end");
 }
 
 /// A forked child inherits the parent's open file descriptors and can read

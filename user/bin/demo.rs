@@ -3,7 +3,7 @@
 
 use user::prelude::*;
 
-use user::io::{close, pipe};
+use user::io::pipe;
 use user::process::{TICKS_PER_SEC, fork, getpid, sleep, uptime, wait};
 
 // Duration each parallel worker sleeps. Timer ticks run at ~100 Hz in xv6-style systems, so 10
@@ -65,23 +65,24 @@ fn demo_process_management() {
 fn demo_pipe_ipc() {
     println!("[2] Pipe IPC");
 
-    let (mut read_fd, mut write_fd) = pipe().unwrap_or_else(|_| exit_with_msg("demo: pipe failed"));
+    let (mut read_file, mut write_file) =
+        pipe().unwrap_or_else(|_| exit_with_msg("demo: pipe failed"));
 
     match fork().unwrap_or_else(|_| exit_with_msg("demo: fork failed")) {
         0 => {
-            close(read_fd).expect("demo: close failed");
-            write_fd
+            read_file.close().expect("demo: close failed");
+            write_file
                 .write_all(b"Hello from child!")
                 .expect("demo: write failed");
-            close(write_fd).expect("demo: close failed");
+            write_file.close().expect("demo: close failed");
             exit(0);
         }
         child_pid => {
-            close(write_fd).expect("demo: close failed");
+            write_file.close().expect("demo: close failed");
 
             let mut buf = [0u8; 64];
-            let n = read_fd.read(&mut buf).expect("demo: read failed");
-            close(read_fd).expect("demo: close failed");
+            let n = read_file.read(&mut buf).expect("demo: read failed");
+            read_file.close().expect("demo: close failed");
 
             let mut status = 0;
             wait(&mut status).expect("demo: wait failed");
