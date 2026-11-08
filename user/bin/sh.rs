@@ -358,6 +358,8 @@ fn run_cmd(cmd: CommandType, arena: &Arena) -> ! {
                 };
 
                 // The file took the lowest free fd, so now fd 0 or 1 points to it.
+                // Release ownership so that it stays open across exec.
+                opened.into_fd();
                 arena.node(cmd)
             }
 
@@ -447,14 +449,17 @@ fn exec_cmd(cmd: &str, args: &[&str]) -> ! {
 fn main(_args: Args) {
     // ensure that three file descriptors are open
     loop {
-        let Ok(fd) = open("console", OpenFlag::READ_WRITE) else {
+        let Ok(console) = File::open_with("console", OpenFlag::READ_WRITE) else {
             exit_with_msg("sh: cannot open console");
         };
 
-        if fd.as_raw() >= 3 {
-            let _ = close(fd);
+        // All three are open once the console lands above them; drop closes that extra one.
+        if console.as_fd().as_raw() >= 3 {
             break;
         }
+
+        // It filled a missing fd 0, 1 or 2, so keep it there.
+        console.into_fd();
     }
 
     let mut editor = LineEditor::with_history("/etc/sh_history");

@@ -3,10 +3,9 @@
 
 use user::prelude::*;
 
-use user::fs::open;
-use user::io::close;
+use user::io::Stdin;
 
-fn wc(mut fd: Fd, name: &str) {
+fn wc(src: &mut impl Read, name: &str) {
     let mut l = 0;
     let mut w = 0;
     let mut c = 0;
@@ -14,7 +13,7 @@ fn wc(mut fd: Fd, name: &str) {
 
     let mut buf = [0u8; 512];
 
-    while let Ok(n) = fd.read(&mut buf) {
+    while let Ok(n) = src.read(&mut buf) {
         if n == 0 {
             println!("{} {} {} {}", l, w, c, name);
             return;
@@ -59,16 +58,15 @@ fn wc(mut fd: Fd, name: &str) {
 #[unsafe(no_mangle)]
 fn main(args: Args) {
     if args.len() <= 1 {
-        wc(Fd::STDIN, "");
+        wc(&mut Stdin, "");
         exit(0);
     }
 
     for name in args.args_as_str() {
-        let Ok(fd) = open(name, OpenFlag::READ_ONLY) else {
+        let Ok(mut file) = File::open(name) else {
             eprintln!("wc: cannot open {}", name);
             exit(1);
         };
-        wc(fd, name);
-        let _ = close(fd);
+        wc(&mut file, name);
     }
 }

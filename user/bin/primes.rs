@@ -3,7 +3,7 @@
 
 use user::prelude::*;
 
-use user::io::{close, pipe};
+use user::io::pipe;
 use user::process::{fork, uptime, wait};
 
 // Upper bound for prime counting.
@@ -61,12 +61,10 @@ fn main(_args: Args) {
     // Parallel phase
     let range_size = LIMIT / NCPU;
 
-    let mut pipes = [(Fd::STDIN, Fd::STDIN); NCPU]; // placeholder
-    for slot in pipes.iter_mut() {
-        *slot = pipe()
-            .map(|(r, w)| (r.into_fd(), w.into_fd()))
-            .unwrap_or_else(|_| exit_with_msg("primes: pipe failed"));
-    }
+    // One pipe per worker; index i of both vectors belongs to worker i.
+    let (mut readers, writers): (Vec<File>, Vec<File>) = (0..NCPU)
+        .map(|_| pipe().unwrap_or_else(|_| exit_with_msg("primes: pipe failed")))
+        .unzip();
 
     println!("[Parallel]");
     let par_start = uptime();
@@ -81,21 +79,16 @@ fn main(_args: Args) {
         };
 
         if fork().unwrap_or_else(|_| exit_with_msg("primes: fork failed")) == 0 {
-            // Worker: discard every pipe end we don't need, then count and report.
-            for (j, &(read_fd, write_fd)) in pipes.iter().enumerate() {
-                close(read_fd).expect("primes: close failed");
-                if j != i {
-                    close(write_fd).expect("primes: close failed");
-                }
-            }
+            // Worker: discard every pipe end we don't need, then count and report. `nth` drops the
+            // write ends it skips, and the iterator drops the rest.
+            drop(readers);
+            let mut writer = writers.into_iter().nth(i).expect("one pipe per worker");
 
             let count = count_primes(worker_start, worker_end) as u64;
 
-            pipes[i]
-                .1
+            writer
                 .write_all(&count.to_le_bytes())
                 .expect("primes: write failed");
-            close(pipes[i].1).expect("primes: close failed");
 
             exit(0);
         }
@@ -103,9 +96,7 @@ fn main(_args: Args) {
         println!("  Worker {}: [{}, {})", i, worker_start.max(2), worker_end);
     }
 
-    for &(_, write_fd) in pipes.iter() {
-        close(write_fd).expect("primes: close failed");
-    }
+    drop(writers);
 
     let mut status = 0;
     for _ in 0..NCPU {
@@ -115,13 +106,14 @@ fn main(_args: Args) {
     let par_elapsed = uptime().saturating_sub(par_start);
 
     // Sum the partial counts from each worker's pipe.
-    let mut par_total = 0;
-    for &mut (mut read_fd, _) in pipes.iter_mut() {
-        let mut buf = [0u8; 8];
-        read_fd.read_exact(&mut buf).expect("primes: read failed");
-        close(read_fd).expect("primes: close failed");
-        par_total += u64::from_le_bytes(buf) as usize;
-    }
+    let par_total: usize = readers
+        .iter_mut()
+        .map(|reader| {
+            let mut buf = [0u8; 8];
+            reader.read_exact(&mut buf).expect("primes: read failed");
+            u64::from_le_bytes(buf) as usize
+        })
+        .sum();
 
     println!(
         "  Found {} primes  |  Time: {} ticks",

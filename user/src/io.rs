@@ -90,20 +90,6 @@ pub trait Write {
     }
 }
 
-/// Any `Fd` implements both `Read` and `Write` so it can be passed wherever a
-/// generic reader or writer is expected (e.g. `fn cat(src: &mut impl Read)`).
-impl Read for Fd {
-    fn read(&mut self, buf: &mut [u8]) -> Result<usize, SysError> {
-        read(*self, buf)
-    }
-}
-
-impl Write for Fd {
-    fn write(&mut self, buf: &[u8]) -> Result<usize, SysError> {
-        write(*self, buf)
-    }
-}
-
 pub struct Stdin;
 
 impl Read for Stdin {

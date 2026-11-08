@@ -3,8 +3,8 @@
 
 use user::prelude::*;
 
-use user::io::read;
-use user::net::{SocketType, receive, send, socket};
+use user::io::Stdin;
+use user::net::{Socket, SocketType};
 
 const USAGE: &str = "usage: udp listen <port>
        udp send <address> <port> [message]";
@@ -25,13 +25,13 @@ fn main(args: Args) {
                 exit_with_msg("invalid port number");
             });
 
-            let fd =
-                socket(SocketType::Udp, SockAddr::any_inet_with_port(port)).expect("socket failed");
+            let socket = Socket::new(SocketType::Udp, SockAddr::any_inet_with_port(port))
+                .expect("socket failed");
 
             let mut buf = [0u8; 1024];
 
             loop {
-                let reply = receive(fd, &mut buf).expect("receive failed");
+                let reply = socket.receive(&mut buf).expect("receive failed");
                 let (ip, port) = reply.src.ip_port().expect("inet addr");
 
                 println!(
@@ -62,25 +62,22 @@ fn main(args: Args) {
 
             let dest = SockAddr::inet(dest_ip, dest_port);
 
-            let fd = socket(SocketType::Udp, SockAddr::any_inet()).expect("socket failed");
+            let socket = Socket::new(SocketType::Udp, SockAddr::any_inet()).expect("socket failed");
 
             // if message is provided, send it directly
             // otherwise read from stdin and send until EOF
             if let Some(message) = args.get_str(4) {
-                send(fd, message.as_bytes(), dest).expect("send failed");
+                socket.send(message.as_bytes(), dest).expect("send failed");
             } else {
                 let mut buf = [0u8; 1024];
                 loop {
-                    let len = read(Fd::STDIN, &mut buf).expect("read failed");
+                    let len = Stdin.read(&mut buf).expect("read failed");
                     if len == 0 {
                         break;
                     }
-                    send(
-                        fd,
-                        buf[..len].strip_suffix(b"\n").unwrap_or(&buf[..len]),
-                        dest,
-                    )
-                    .expect("send failed");
+                    socket
+                        .send(buf[..len].strip_suffix(b"\n").unwrap_or(&buf[..len]), dest)
+                        .expect("send failed");
                 }
             };
         }

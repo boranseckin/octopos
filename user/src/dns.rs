@@ -6,13 +6,11 @@ use core::str::FromStr;
 use alloc::format;
 use alloc::vec::Vec;
 
-use kernel::abi::{
-    Be, Ioctl, Ipv4Addr, NetworkHeader, OpenFlag, SockAddr, SocketType, SysError, TICKS_PER_SEC,
-};
+use kernel::abi::{Be, Ipv4Addr, NetworkHeader, SockAddr, SocketType, SysError, TICKS_PER_SEC};
 
-use crate::fs::{open, unlink};
-use crate::io::{Fd, close, ioctl, read, write};
-use crate::net::{receive, send, socket};
+use crate::fs::{File, unlink};
+use crate::io::{Read, Write};
+use crate::net::Socket;
 use crate::process::uptime;
 use crate::random::random;
 
@@ -303,32 +301,21 @@ pub fn set_servers(servers: &[Ipv4Addr]) -> Result<(), SysError> {
         };
     }
 
-    let fd = open(
-        RESOLV_PATH,
-        OpenFlag::CREATE | OpenFlag::WRITE_ONLY | OpenFlag::TRUNCATE,
-    )?;
+    let mut file = File::create(RESOLV_PATH)?;
 
     for server in servers {
-        if let Err(e) = write(fd, format!("{}\n", server).as_bytes()) {
-            let _ = close(fd);
-            return Err(e);
-        }
+        file.write_all(format!("{}\n", server).as_bytes())?;
     }
 
-    close(fd)?;
-    Ok(())
+    file.close()
 }
 
 /// Reads up to `MAX_SERVERS` addresses from `RESOLV_PATH`, one per line.
 fn get_servers() -> Result<Vec<Ipv4Addr>, DnsError> {
-    let fd = open(RESOLV_PATH, OpenFlag::READ_ONLY).map_err(|_| DnsError::NoServers)?;
+    let mut file = File::open(RESOLV_PATH).map_err(|_| DnsError::NoServers)?;
 
     let mut buf = [0u8; 256];
-    let len = read(fd, &mut buf);
-
-    let _ = close(fd);
-
-    let len = len?;
+    let len = file.read(&mut buf)?;
 
     let servers = str::from_utf8(&buf[..len]).map_err(|_| DnsError::NoServers)?;
     let servers: Vec<_> = servers
@@ -358,31 +345,24 @@ pub fn query_with(server: SockAddr, name: &str, timeout: usize) -> Result<Vec<Ip
     let mut buf = [0u8; MAX_QUERY];
     let len = encode_query(&mut buf, id, name)?;
 
-    let fd = socket(SocketType::Udp, SockAddr::any_inet())?;
+    let socket = Socket::new(SocketType::Udp, SockAddr::any_inet())?;
 
-    // attempt in a closure so that we can cleanup after
-    let attempts = || -> Result<Vec<Ipv4Addr>, DnsError> {
-        for _ in 0..ATTEMPTS {
-            send(fd, &buf[..len], server)?;
+    for _ in 0..ATTEMPTS {
+        socket.send(&buf[..len], server)?;
 
-            let deadline = uptime() + timeout;
-            if let Some(reply) = wait_reply(fd, server, id, deadline)? {
-                return reply;
-            }
+        let deadline = uptime() + timeout;
+        if let Some(reply) = wait_reply(&socket, server, id, deadline)? {
+            return reply;
         }
+    }
 
-        Err(DnsError::TimedOut)
-    };
-
-    let result = attempts();
-    let _ = close(fd);
-    result
+    Err(DnsError::TimedOut)
 }
 
 /// Receives until a valid reply from `server` arrives or `deadline` passes.
 /// `None` means this attempt timed out.
 fn wait_reply(
-    fd: Fd,
+    socket: &Socket,
     server: SockAddr,
     id: u16,
     deadline: usize,
@@ -393,10 +373,10 @@ fn wait_reply(
             return Ok(None);
         }
 
-        ioctl(fd, Ioctl::SOCKET_SET_RECV_TIMEOUT, remaining)?;
+        socket.set_recv_timeout(remaining)?;
 
         let mut buf = [0u8; MAX_MESSAGE];
-        let reply = match receive(fd, &mut buf) {
+        let reply = match socket.receive(&mut buf) {
             Ok(r) => r,
             Err(SysError::TimedOut) => return Ok(None),
             Err(e) => return Err(e),

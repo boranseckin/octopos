@@ -3,8 +3,8 @@ use alloc::vec;
 
 use kernel::abi::Ioctl;
 
-use crate::fs::{OpenFlag, open};
-use crate::io::{Fd, Read, Stderr, Stdin, Stdout, Whence, Write, close, ioctl, seek};
+use crate::fs::File;
+use crate::io::{Fd, Read, Stderr, Stdin, Stdout, Whence, Write, ioctl};
 
 /// A line editor for reading user input from the console, supporting basic editing
 /// and a history of previous lines entered.
@@ -491,25 +491,22 @@ impl<'a> LineEditor<'a> {
             return;
         };
 
-        let Ok(mut fd) = open(path, OpenFlag::READ_ONLY) else {
+        let Ok(mut file) = File::open(path) else {
             return;
         };
 
-        let Ok(size) = seek(fd, 0, Whence::End) else {
-            let _ = close(fd);
+        let Ok(size) = file.seek(0, Whence::End) else {
             return;
         };
 
         let start = size.saturating_sub(Self::HISTORY_WINDOW);
-        if seek(fd, start as isize, Whence::Start).is_err() {
-            let _ = close(fd);
+        if file.seek(start as isize, Whence::Start).is_err() {
             return;
         };
 
         let len = size - start;
         let mut buf = vec![0u8; len];
-        if fd.read_exact(&mut buf[..len]).is_err() {
-            let _ = close(fd);
+        if file.read_exact(&mut buf[..len]).is_err() {
             return;
         }
 
@@ -522,7 +519,8 @@ impl<'a> LineEditor<'a> {
                 self.push_history(l);
             });
 
-        let _ = close(fd);
+        // close the reader before the rewrite truncates the file
+        drop(file);
 
         if size > Self::HISTORY_COMPACT {
             self.rewrite_history();
@@ -539,15 +537,11 @@ impl<'a> LineEditor<'a> {
         buf[..line.len()].copy_from_slice(line);
         buf[line.len()] = b'\n';
 
-        let Ok(mut fd) = open(
-            path,
-            OpenFlag::WRITE_ONLY | OpenFlag::CREATE | OpenFlag::APPEND,
-        ) else {
+        let Ok(mut file) = File::append(path) else {
             return;
         };
 
-        let _ = fd.write_all(&buf[..line.len() + 1]);
-        let _ = close(fd);
+        let _ = file.write_all(&buf[..line.len() + 1]);
     }
 
     /// Replaces the file with the current ring, oldest first.
@@ -556,10 +550,7 @@ impl<'a> LineEditor<'a> {
             return;
         };
 
-        let Ok(mut fd) = open(
-            path,
-            OpenFlag::WRITE_ONLY | OpenFlag::CREATE | OpenFlag::TRUNCATE,
-        ) else {
+        let Ok(mut file) = File::create(path) else {
             return;
         };
 
@@ -570,10 +561,8 @@ impl<'a> LineEditor<'a> {
             let line = &self.history[slot][..self.history_lens[slot]];
             buf[..line.len()].copy_from_slice(line);
             buf[line.len()] = b'\n';
-            let _ = fd.write_all(&buf[..line.len() + 1]);
+            let _ = file.write_all(&buf[..line.len() + 1]);
         }
-
-        let _ = close(fd);
     }
 
     fn load_from_history(&mut self) {

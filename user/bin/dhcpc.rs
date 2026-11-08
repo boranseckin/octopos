@@ -4,11 +4,10 @@
 use user::prelude::*;
 
 use user::dns;
-use user::io::{Ioctl, ioctl};
 use user::net::{
     Be, EtherType, EthernetHeader, Interface, Ipv4Header, Ipv4Proto, MacAddr, NetworkHeader,
-    RouteEntry, RouteFlag, RouteKind, RouteOwner, SocketType, UdpHeader, interface_set_ipv4,
-    receive, resolve_interface, route_add, route_remove, send, socket,
+    RouteEntry, RouteFlag, RouteKind, RouteOwner, Socket, SocketType, UdpHeader,
+    interface_set_ipv4, resolve_interface, route_add, route_remove,
 };
 use user::process::{TICKS_PER_SEC, uptime};
 use user::random::random;
@@ -134,7 +133,7 @@ struct Offer {
 
 #[derive(Debug)]
 struct Client {
-    fd: Fd,
+    socket: Socket,
     interface: Interface,
 
     /// Current state.
@@ -382,7 +381,7 @@ impl Client {
             server_id,
         );
 
-        transmit(self.fd, &self.interface, &buf[..len]);
+        transmit(&self.socket, &self.interface, &buf[..len]);
 
         self.sent_at = now;
         self.deadline = match self.state {
@@ -547,9 +546,8 @@ fn build_frame(
     offset
 }
 
-fn transmit(fd: Fd, interface: &Interface, buf: &[u8]) {
-    if let Err(e) = send(
-        fd,
+fn transmit(socket: &Socket, interface: &Interface, buf: &[u8]) {
+    if let Err(e) = socket.send(
         buf,
         SockAddr::link(Some(interface.id), Some(EtherType::Ipv4 as u16)),
     ) {
@@ -712,21 +710,22 @@ fn main(args: Args) {
         Err(e) => exit_with_msg(e),
     };
 
-    let fd = socket(
+    let socket = Socket::new(
         SocketType::Packet,
         SockAddr::link(Some(interface.id), Some(EtherType::Ipv4 as u16)),
     )
     .unwrap_or_else(|e| exit_with_msg(e));
 
     // reserve the port on this interface so that kernel does not assume port unreachable
-    let _udp = socket(
+    // must be bound to a name: `let _ =` would drop the socket and release the port immediately
+    let _udp = Socket::new(
         SocketType::Udp,
         SockAddr::inet_on(Ipv4Addr::UNSPECIFIED, CLIENT_PORT, interface.id),
     )
     .unwrap_or_else(|e| exit_with_msg(e));
 
     let mut client = Client {
-        fd,
+        socket,
         interface,
         state: State::Init,
         xid: new_xid(),
@@ -745,14 +744,12 @@ fn main(args: Args) {
     let mut buf = [0u8; MAX_FRAME];
 
     loop {
-        ioctl(
-            fd,
-            Ioctl::SOCKET_SET_RECV_TIMEOUT,
-            client.deadline.saturating_sub(uptime()).max(1),
-        )
-        .unwrap_or_else(|e| exit_with_msg(e));
+        client
+            .socket
+            .set_recv_timeout(client.deadline.saturating_sub(uptime()).max(1))
+            .unwrap_or_else(|e| exit_with_msg(e));
 
-        match receive(fd, &mut buf) {
+        match client.socket.receive(&mut buf) {
             Ok(r) => client.on_reply(r.data, r.src.mac().expect("link addr")),
             Err(SysError::TimedOut) => client.on_timeout(uptime()),
             Err(e) => exit_with_msg(e),

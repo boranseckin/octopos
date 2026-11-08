@@ -4,8 +4,7 @@
 use user::prelude::*;
 
 use user::dns;
-use user::io::{Ioctl, close, ioctl};
-use user::net::{SocketType, receive, send, socket};
+use user::net::{Socket, SocketType};
 use user::process::{sleep, uptime};
 
 const USAGE: &str = "usage: ping <host> [count]";
@@ -68,17 +67,20 @@ fn main(args: Args) {
 
     println!("pinging {host} ({dest_ip})");
 
-    let fd = socket(SocketType::Ping, SockAddr::any_inet()).unwrap_or_else(|e| exit_with_msg(e));
-    ioctl(fd, Ioctl::SOCKET_SET_RECV_TIMEOUT, 10).unwrap_or_else(|e| exit_with_msg(e));
+    let socket =
+        Socket::new(SocketType::Ping, SockAddr::any_inet()).unwrap_or_else(|e| exit_with_msg(e));
+    socket
+        .set_recv_timeout(10)
+        .unwrap_or_else(|e| exit_with_msg(e));
 
     for seq in 0..count {
         let msg = echo_request(seq, uptime() as u64);
-        send(fd, &msg, dest).unwrap_or_else(|e| exit_with_msg(e));
+        socket.send(&msg, dest).unwrap_or_else(|e| exit_with_msg(e));
 
         // skip stale replies to earlier requests until ours arrives
         let mut buf = [0u8; 64];
         loop {
-            let reply = match receive(fd, &mut buf) {
+            let reply = match socket.receive(&mut buf) {
                 Ok(r) => r,
                 Err(SysError::TimedOut) => {
                     println!("request timeout for seq={}", seq);
@@ -109,6 +111,4 @@ fn main(args: Args) {
             let _ = sleep(INTERVAL_TICKS);
         }
     }
-
-    let _ = close(fd);
 }

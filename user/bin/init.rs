@@ -4,22 +4,28 @@
 use user::prelude::*;
 
 use user::dns;
-use user::fs::{mkdir, mknod, open};
+use user::fs::{mkdir, mknod};
 use user::io::{CONSOLE, close, dup};
 use user::net::interfaces;
 use user::process::{exec, fork, wait};
 
 #[unsafe(no_mangle)]
 fn main(_args: Args) {
-    if open("console", OpenFlag::READ_WRITE).is_err() {
+    // The console must stay open as fd 0 for the life of init and everything it forks, so it is
+    // released from `File` ownership instead of being closed on drop.
+    if let Ok(console) = File::open_with("console", OpenFlag::READ_WRITE) {
+        console.into_fd();
+    } else {
         mknod("console", CONSOLE, 0).expect("init: cannot create console");
-        open("console", OpenFlag::READ_WRITE).expect("init: cannot open console");
+        File::open_with("console", OpenFlag::READ_WRITE)
+            .expect("init: cannot open console")
+            .into_fd();
     }
 
     dup(Fd::STDIN).expect("init: dup stdout");
     dup(Fd::STDIN).expect("init: dup stderr");
 
-    let test_mode = open("testmode", OpenFlag::READ_ONLY).map(close).is_ok();
+    let test_mode = File::open("testmode").is_ok();
 
     match mkdir("/etc") {
         Ok(_) | Err(SysError::AlreadyExists) => {
@@ -79,11 +85,10 @@ fn init_dhcpc() -> Result<(), SysError> {
 
         if fork()? == 0 {
             close(Fd::STDOUT).unwrap_or_else(|e| exit_with_msg(e));
-            open(
-                &format!("/log/dhcpc.{}", interface.id),
-                OpenFlag::CREATE | OpenFlag::WRITE_ONLY | OpenFlag::TRUNCATE,
-            )
-            .unwrap_or_else(|e| exit_with_msg(e));
+            // Takes the lowest free fd, which is the stdout just closed.
+            File::create(&format!("/log/dhcpc.{}", interface.id))
+                .unwrap_or_else(|e| exit_with_msg(e))
+                .into_fd();
             exec("/dhcpc", &["dhcpc", interface.name()]);
             exit_with_msg("init: exec dhcpc failed");
         }

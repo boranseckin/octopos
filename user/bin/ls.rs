@@ -3,8 +3,7 @@
 
 use user::prelude::*;
 
-use user::fs::{Directory, InodeType, MAXPATH, Stat, fstat, open};
-use user::io::close;
+use user::fs::{Directory, InodeType, MAXPATH};
 
 fn type_char(t: InodeType) -> char {
     match t {
@@ -16,23 +15,21 @@ fn type_char(t: InodeType) -> char {
 }
 
 fn ls(path: &str) {
-    let Ok(mut fd) = open(path, OpenFlag::READ_ONLY) else {
+    let Ok(mut file) = File::open(path) else {
         eprintln!("ls: cannot open {}", path);
         return;
     };
 
-    let mut stat = Stat::default();
-    if fstat(fd, &mut stat).is_err() {
+    let Ok(stat) = file.stat() else {
         eprintln!("ls: cannot stat {}", path);
-        let _ = close(fd);
         return;
-    }
+    };
 
     match stat.r#type {
         InodeType::Free => {}
         InodeType::Directory => {
             let mut buf = [0u8; size_of::<Directory>()];
-            while fd.read(&mut buf) == Ok(buf.len()) {
+            while file.read(&mut buf) == Ok(buf.len()) {
                 let dir: &Directory = unsafe { &*(buf.as_ptr() as *const Directory) };
 
                 if dir.inum == 0 {
@@ -59,17 +56,10 @@ fn ls(path: &str) {
                 let file_path =
                     str::from_utf8(&full_path[..path_len + name_len]).expect("ls: malformed path");
 
-                let Ok(file_fd) = open(file_path, OpenFlag::READ_ONLY) else {
-                    eprintln!("ls: cannot open {}", file_name);
+                let Ok(file_stat) = File::open(file_path).and_then(|entry| entry.stat()) else {
+                    eprintln!("ls: cannot open or stat {}", file_name);
                     continue;
                 };
-
-                let mut file_stat = Stat::default();
-                if fstat(file_fd, &mut file_stat).is_err() {
-                    eprintln!("ls: cannot stat {}", file_name);
-                    let _ = close(file_fd);
-                    continue;
-                }
 
                 println!(
                     "{} {:>4} {:>8} {}",
@@ -78,8 +68,6 @@ fn ls(path: &str) {
                     file_stat.size,
                     file_name,
                 );
-
-                let _ = close(file_fd);
             }
         }
         InodeType::File | InodeType::Device => {
@@ -92,8 +80,6 @@ fn ls(path: &str) {
             );
         }
     }
-
-    let _ = close(fd);
 }
 
 #[unsafe(no_mangle)]
