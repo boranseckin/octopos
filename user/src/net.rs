@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use kernel::abi::{RawInterface, RawRoute, RawSockAddr, SysError};
 
-use crate::io::Fd;
+use crate::io::{self, Fd, Ioctl, ioctl};
 use crate::syscall::{check, check_unit, raw};
 
 pub use kernel::abi::{
@@ -10,6 +10,41 @@ pub use kernel::abi::{
     Ipv4Proto, MacAddr, NetworkHeader, RouteEntry, RouteFlag, RouteKind, RouteOwner, SockAddr,
     SocketType, UdpHeader,
 };
+
+/// An owned socket. Closes on drop.
+#[derive(Debug)]
+pub struct Socket {
+    fd: Fd,
+}
+
+impl Socket {
+    pub fn new(typ: SocketType, addr: SockAddr) -> Result<Self, SysError> {
+        socket(typ, addr).map(|fd| Self { fd })
+    }
+
+    pub fn send(&self, buf: &[u8], dest_addr: SockAddr) -> Result<usize, SysError> {
+        send(self.fd, buf, dest_addr)
+    }
+
+    pub fn receive<'a>(&self, buf: &'a mut [u8]) -> Result<Received<'a>, SysError> {
+        receive(self.fd, buf)
+    }
+
+    pub fn set_recv_timeout(&self, ticks: usize) -> Result<(), SysError> {
+        let _ = ioctl(self.fd, Ioctl::SOCKET_SET_RECV_TIMEOUT, ticks)?;
+        Ok(())
+    }
+
+    pub fn as_fd(&self) -> Fd {
+        self.fd
+    }
+}
+
+impl Drop for Socket {
+    fn drop(&mut self) {
+        let _ = io::close(self.fd);
+    }
+}
 
 pub fn socket(typ: SocketType, addr: SockAddr) -> Result<Fd, SysError> {
     check(raw::socket(
