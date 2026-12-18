@@ -5,8 +5,8 @@ use user::prelude::*;
 
 use user::io::{Ioctl, close, ioctl};
 use user::net::{
-    InterfaceId, RouteEntry, RouteKind, RouteOwner, SocketType, interface_iter, loopback, receive,
-    route_add, route_remove, send, socket,
+    InterfaceId, RouteEntry, RouteKind, RouteOwner, Socket, SocketType, interface_iter, loopback,
+    route_add, route_remove,
 };
 use user::process::uptime;
 use user::syscall::{RawSockAddr, raw};
@@ -36,40 +36,42 @@ const ICMP_TIMEOUT: usize = 5;
 /// Size of the frame built by `raw_udp_frame`.
 const RAW_FRAME_LEN: usize = L4_START + 8;
 
+/// The port a socket was bound to. Only tests need it, so `Socket` has no method for it.
+fn bound_port(socket: &Socket) -> u16 {
+    ioctl(socket.as_fd(), Ioctl::SOCKET_GET_PORT, 0).expect("ioctl get port") as u16
+}
+
 /// Opening a socket succeeds, and the same port can be reused after closing.
 fn test_socket_open_close() {
     let addr = SockAddr::any_inet_with_port(26200);
 
-    let fd = socket(SocketType::Udp, addr).expect("socket open");
-    close(fd).expect("socket close");
+    let socket = Socket::new(SocketType::Udp, addr).expect("socket open");
+    drop(socket);
 
-    let fd = socket(SocketType::Udp, addr).expect("socket reopen after close");
-    close(fd).expect("socket close again");
+    Socket::new(SocketType::Udp, addr).expect("socket reopen after close");
 }
 
 /// Opening a socket on a port that is already bound must fail.
 fn test_socket_duplicate_port() {
     let addr = SockAddr::any_inet_with_port(26201);
 
-    let fd = socket(SocketType::Udp, addr).expect("socket open");
+    let _socket = Socket::new(SocketType::Udp, addr).expect("socket open");
 
     assert_eq!(
-        socket(SocketType::Udp, addr),
-        Err(SysError::AddressInUse),
+        Socket::new(SocketType::Udp, addr).err(),
+        Some(SysError::AddressInUse),
         "duplicate port must return AddressInUse"
     );
-
-    close(fd).expect("close");
 }
 
 fn test_ephemeral_port() {
-    let fd1 = socket(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
-    let port1 = ioctl(fd1, Ioctl::SOCKET_GET_PORT, 0).expect("ioctl get port");
-    close(fd1).expect("close");
+    let socket1 = Socket::new(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
+    let port1 = bound_port(&socket1);
+    drop(socket1);
 
-    let fd2 = socket(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
-    let port2 = ioctl(fd2, Ioctl::SOCKET_GET_PORT, 0).expect("ioctl get port");
-    close(fd2).expect("close");
+    let socket2 = Socket::new(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
+    let port2 = bound_port(&socket2);
+    drop(socket2);
 
     assert_ne!(
         port1, port2,
@@ -79,47 +81,49 @@ fn test_ephemeral_port() {
 
 /// send() must return the number of bytes written, not a truncated or wrong count.
 fn test_send_returns_byte_count() {
-    let fd = socket(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
-    let port = ioctl(fd, Ioctl::SOCKET_GET_PORT, 0).expect("ioctl get port") as u16;
+    let socket = Socket::new(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
+    let port = bound_port(&socket);
 
     let data = b"hello";
-    let n = send(fd, data, SockAddr::inet(Ipv4Addr::LOOPBACK, port)).expect("send");
+    let n = socket
+        .send(data, SockAddr::inet(Ipv4Addr::LOOPBACK, port))
+        .expect("send");
     assert_eq!(n, data.len(), "send must return payload byte count");
-
-    close(fd).expect("close");
 }
 
 /// Send a payload to the loopback address and verify the reflected packet arrives intact.
 fn test_echo_round_trip() {
-    let fd = socket(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
-    let port = ioctl(fd, Ioctl::SOCKET_GET_PORT, 0).expect("ioctl get port") as u16;
+    let socket = Socket::new(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
+    let port = bound_port(&socket);
 
     let payload = b"octopos UDP echo test";
-    send(fd, payload, SockAddr::inet(Ipv4Addr::LOOPBACK, port)).expect("send");
+    socket
+        .send(payload, SockAddr::inet(Ipv4Addr::LOOPBACK, port))
+        .expect("send");
 
     let mut buf = [0u8; 64];
-    let reply = receive(fd, &mut buf).expect("receive");
+    let reply = socket.receive(&mut buf).expect("receive");
     let (src_ip, src_port) = reply.src.ip_port().expect("inet addr");
 
     assert_eq!(reply.data, payload, "echo payload mismatch");
     assert_eq!(src_ip, Ipv4Addr::LOOPBACK, "echo source IP must be host");
     assert_eq!(src_port, port, "echo source port must be echo server port");
-
-    close(fd).expect("close");
 }
 
 /// receive() must set truncated when the buffer is too small to fit the datagram.
 fn test_receive_truncation() {
-    let fd = socket(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
-    let port = ioctl(fd, Ioctl::SOCKET_GET_PORT, 0).expect("ioctl get port") as u16;
+    let socket = Socket::new(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
+    let port = bound_port(&socket);
 
     // Send a payload larger than the receive buffer we will use.
     let payload = b"truncation test payload that is long";
-    send(fd, payload, SockAddr::inet(Ipv4Addr::LOOPBACK, port)).expect("send");
+    socket
+        .send(payload, SockAddr::inet(Ipv4Addr::LOOPBACK, port))
+        .expect("send");
 
     const BUF_LEN: usize = 8;
     let mut buf = [0u8; BUF_LEN];
-    let reply = receive(fd, &mut buf).expect("receive");
+    let reply = socket.receive(&mut buf).expect("receive");
 
     assert!(reply.truncated, "receive must indicate truncated");
     assert_eq!(
@@ -135,10 +139,12 @@ fn test_receive_truncation() {
 
     // Send a payload with the exact size as the receive buffer we will use.
     let payload = b"12345678";
-    send(fd, payload, SockAddr::inet(Ipv4Addr::LOOPBACK, port)).expect("send");
+    socket
+        .send(payload, SockAddr::inet(Ipv4Addr::LOOPBACK, port))
+        .expect("send");
 
     let mut buf = [0u8; BUF_LEN];
-    let reply = receive(fd, &mut buf).expect("receive");
+    let reply = socket.receive(&mut buf).expect("receive");
 
     assert!(!reply.truncated, "receive must not indicate truncated");
     assert_eq!(
@@ -151,60 +157,58 @@ fn test_receive_truncation() {
         &payload[..reply.len()],
         "truncated bytes must match payload prefix"
     );
-
-    close(fd).expect("close");
 }
 
 fn test_add_remove_multiple() {
-    let fd1 = socket(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
-    let fd2 = socket(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
-    let fd3 = socket(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
+    let socket1 = Socket::new(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
+    let socket2 = Socket::new(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
+    let socket3 = Socket::new(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
 
-    let port2 = ioctl(fd2, Ioctl::SOCKET_GET_PORT, 0).expect("ioctl get port") as u16;
-    let port3 = ioctl(fd3, Ioctl::SOCKET_GET_PORT, 0).expect("ioctl get port") as u16;
+    let port2 = bound_port(&socket2);
+    let port3 = bound_port(&socket3);
 
-    close(fd1).expect("close");
-    close(fd3).expect("close");
+    drop(socket1);
+    drop(socket3);
 
-    let fd3 = socket(SocketType::Udp, SockAddr::any_inet_with_port(port3)).expect("socket open");
+    let _socket3 =
+        Socket::new(SocketType::Udp, SockAddr::any_inet_with_port(port3)).expect("socket open");
 
     let payload = b"octopos UDP echo test";
-    send(fd2, payload, SockAddr::inet(Ipv4Addr::LOOPBACK, port2)).expect("send");
+    socket2
+        .send(payload, SockAddr::inet(Ipv4Addr::LOOPBACK, port2))
+        .expect("send");
 
     let mut buf = [0u8; 64];
-    let reply = receive(fd2, &mut buf).expect("receive");
+    let reply = socket2.receive(&mut buf).expect("receive");
     let (src_ip, src_port) = reply.src.ip_port().expect("inet addr");
 
     assert_eq!(reply.data, payload, "echo payload mismatch");
     assert_eq!(src_ip, Ipv4Addr::LOOPBACK, "echo source IP must be host");
     assert_eq!(src_port, port2, "echo source port must be echo server port");
-
-    close(fd2).expect("close");
-    close(fd3).expect("close");
 }
 
 /// Opens a UDP socket on an ephemeral port and returns it with its port.
-fn open_udp() -> (Fd, u16) {
-    let fd = socket(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
-    let port = ioctl(fd, Ioctl::SOCKET_GET_PORT, 0).expect("ioctl get port") as u16;
-    (fd, port)
+fn open_udp() -> (Socket, u16) {
+    let socket = Socket::new(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
+    let port = bound_port(&socket);
+    (socket, port)
 }
 
-fn set_receive_timeout(fd: Fd, ticks: usize) {
-    ioctl(fd, Ioctl::SOCKET_SET_RECV_TIMEOUT, ticks).expect("ioctl set receive timeout");
+fn set_receive_timeout(socket: &Socket, ticks: usize) {
+    socket.set_recv_timeout(ticks).expect("set receive timeout");
 }
 
 /// With nothing to receive, receive() gives up after the timeout, and not before it.
 fn test_receive_timeout() {
     const TIMEOUT: usize = 3;
 
-    let (fd, _) = open_udp();
-    set_receive_timeout(fd, TIMEOUT);
+    let (socket, _) = open_udp();
+    set_receive_timeout(&socket, TIMEOUT);
 
     let start = uptime();
     let mut buf = [0u8; 64];
     assert_eq!(
-        receive(fd, &mut buf).map(|r| r.len()),
+        socket.receive(&mut buf).map(|r| r.len()),
         Err(SysError::TimedOut),
         "receive with nothing queued must time out"
     );
@@ -212,22 +216,20 @@ fn test_receive_timeout() {
         uptime() - start >= TIMEOUT,
         "receive must not time out before the deadline"
     );
-
-    close(fd).expect("close");
 }
 
 /// The deadline is computed per call, so a second receive waits the full timeout again.
 fn test_receive_timeout_per_call() {
     const TIMEOUT: usize = 2;
 
-    let (fd, _) = open_udp();
-    set_receive_timeout(fd, TIMEOUT);
+    let (socket, _) = open_udp();
+    set_receive_timeout(&socket, TIMEOUT);
 
     let mut buf = [0u8; 64];
     for _ in 0..2 {
         let start = uptime();
         assert_eq!(
-            receive(fd, &mut buf).map(|r| r.len()),
+            socket.receive(&mut buf).map(|r| r.len()),
             Err(SysError::TimedOut),
             "receive with nothing queued must time out"
         );
@@ -236,46 +238,44 @@ fn test_receive_timeout_per_call() {
             "each receive must wait the full timeout"
         );
     }
-
-    close(fd).expect("close");
 }
 
 /// A queued datagram is returned well before a long timeout expires.
 fn test_receive_before_timeout() {
     const TIMEOUT: usize = 50;
 
-    let (fd, port) = open_udp();
-    set_receive_timeout(fd, TIMEOUT);
+    let (socket, port) = open_udp();
+    set_receive_timeout(&socket, TIMEOUT);
 
     let payload = b"octopos UDP timeout test";
-    send(fd, payload, SockAddr::inet(Ipv4Addr::LOOPBACK, port)).expect("send");
+    socket
+        .send(payload, SockAddr::inet(Ipv4Addr::LOOPBACK, port))
+        .expect("send");
 
     let start = uptime();
     let mut buf = [0u8; 64];
-    let reply = receive(fd, &mut buf).expect("receive must not time out");
+    let reply = socket.receive(&mut buf).expect("receive must not time out");
     assert_eq!(reply.data, payload, "payload mismatch");
     assert!(
         uptime() - start < TIMEOUT,
         "receive must return as soon as the datagram arrives"
     );
-
-    close(fd).expect("close");
 }
 
 /// Setting the timeout back to 0 restores blocking receive, which still delivers datagrams.
 fn test_receive_timeout_cleared() {
-    let (fd, port) = open_udp();
-    set_receive_timeout(fd, 2);
-    set_receive_timeout(fd, 0);
+    let (socket, port) = open_udp();
+    set_receive_timeout(&socket, 2);
+    set_receive_timeout(&socket, 0);
 
     let payload = b"octopos UDP blocking test";
-    send(fd, payload, SockAddr::inet(Ipv4Addr::LOOPBACK, port)).expect("send");
+    socket
+        .send(payload, SockAddr::inet(Ipv4Addr::LOOPBACK, port))
+        .expect("send");
 
     let mut buf = [0u8; 64];
-    let reply = receive(fd, &mut buf).expect("blocking receive");
+    let reply = socket.receive(&mut buf).expect("blocking receive");
     assert_eq!(reply.data, payload, "payload mismatch");
-
-    close(fd).expect("close");
 }
 
 /// RFC 1071 internet checksum. A message with a valid checksum sums to zero.
@@ -298,32 +298,34 @@ fn checksum(data: &[u8]) -> u16 {
 }
 
 /// Opens a packet socket that sees every IPv4 frame on lo.
-fn open_lo_capture() -> Fd {
+fn open_lo_capture() -> Socket {
     let lo = loopback().expect("loopback interface").unwrap().id;
-    let fd = socket(
+    let socket = Socket::new(
         SocketType::Packet,
         SockAddr::link(Some(lo), Some(ETHERTYPE_IPV4)),
     )
     .expect("packet socket open");
-    ioctl(fd, Ioctl::SOCKET_SET_RECV_TIMEOUT, ICMP_TIMEOUT).expect("ioctl set receive timeout");
-    fd
+    socket
+        .set_recv_timeout(ICMP_TIMEOUT)
+        .expect("set receive timeout");
+    socket
 }
 
 /// Returns a port with no socket bound to it.
 fn unbound_port() -> u16 {
-    let fd = socket(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
-    let port = ioctl(fd, Ioctl::SOCKET_GET_PORT, 0).expect("ioctl get port") as u16;
-    close(fd).expect("close");
+    let socket = Socket::new(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
+    let port = bound_port(&socket);
+    drop(socket);
     port
 }
 
 /// Reads frames until an ICMP one arrives or the socket times out.
 /// Returns whether a UDP frame was seen, and the length of the ICMP frame left in `buf`.
-fn capture_icmp(fd: Fd, buf: &mut [u8]) -> (bool, Option<usize>) {
+fn capture_icmp(socket: &Socket, buf: &mut [u8]) -> (bool, Option<usize>) {
     let mut saw_udp = false;
 
     loop {
-        match receive(fd, buf) {
+        match socket.receive(buf) {
             Ok(reply) if reply.data[IP_PROTO] == IPPROTO_ICMP => {
                 return (saw_udp, Some(reply.len()));
             }
@@ -335,9 +337,9 @@ fn capture_icmp(fd: Fd, buf: &mut [u8]) -> (bool, Option<usize>) {
 }
 
 /// Asserts the datagram was seen on lo, so the check below it isn't vacuous, and got no answer.
-fn assert_no_icmp(fd: Fd, msg: &str) {
+fn assert_no_icmp(socket: &Socket, msg: &str) {
     let mut buf = [0u8; 128];
-    let (saw_udp, icmp) = capture_icmp(fd, &mut buf);
+    let (saw_udp, icmp) = capture_icmp(socket, &mut buf);
 
     assert!(saw_udp, "datagram must reach lo: {msg}");
     assert_eq!(icmp, None, "{msg}");
@@ -369,14 +371,16 @@ fn raw_udp_frame(src: Ipv4Addr, dest: Ipv4Addr, dest_port: u16) -> [u8; RAW_FRAM
 /// An unbound port answers with Port Unreachable, quoting the original datagram.
 fn test_port_unreachable() {
     let capture = open_lo_capture();
-    let fd = socket(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
-    let src_port = ioctl(fd, Ioctl::SOCKET_GET_PORT, 0).expect("ioctl get port") as u16;
+    let socket = Socket::new(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
+    let src_port = bound_port(&socket);
     let dest_port = unbound_port();
 
-    send(fd, b"x", SockAddr::inet(Ipv4Addr::LOOPBACK, dest_port)).expect("send");
+    socket
+        .send(b"x", SockAddr::inet(Ipv4Addr::LOOPBACK, dest_port))
+        .expect("send");
 
     let mut buf = [0u8; 128];
-    let (saw_udp, icmp) = capture_icmp(capture, &mut buf);
+    let (saw_udp, icmp) = capture_icmp(&capture, &mut buf);
     assert!(saw_udp, "original datagram must be seen first");
     let n = icmp.expect("unbound port must answer with ICMP");
 
@@ -409,43 +413,33 @@ fn test_port_unreachable() {
         dest_port,
         "quoted destination port"
     );
-
-    close(fd).expect("close");
-    close(capture).expect("close");
 }
 
 /// A bound port delivers the datagram and answers nothing.
 fn test_no_port_unreachable_when_bound() {
     let capture = open_lo_capture();
-    let fd = socket(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
-    let port = ioctl(fd, Ioctl::SOCKET_GET_PORT, 0).expect("ioctl get port") as u16;
+    let socket = Socket::new(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
+    let port = bound_port(&socket);
 
-    send(fd, b"x", SockAddr::inet(Ipv4Addr::LOOPBACK, port)).expect("send");
+    socket
+        .send(b"x", SockAddr::inet(Ipv4Addr::LOOPBACK, port))
+        .expect("send");
 
     let mut buf = [0u8; 8];
-    receive(fd, &mut buf).expect("bound socket must receive");
-    assert_no_icmp(capture, "bound port must not answer");
-
-    close(fd).expect("close");
-    close(capture).expect("close");
+    socket.receive(&mut buf).expect("bound socket must receive");
+    assert_no_icmp(&capture, "bound port must not answer");
 }
 
 /// A destination that is not a unicast address of this host never gets an answer.
 fn test_no_port_unreachable_for_broadcast() {
     let capture = open_lo_capture();
-    let fd = socket(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
+    let socket = Socket::new(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
     let port = unbound_port();
 
-    send(
-        fd,
-        b"x",
-        SockAddr::inet(Ipv4Addr([127, 255, 255, 255]), port),
-    )
-    .expect("send");
-    assert_no_icmp(capture, "subnet broadcast must not answer");
-
-    close(fd).expect("close");
-    close(capture).expect("close");
+    socket
+        .send(b"x", SockAddr::inet(Ipv4Addr([127, 255, 255, 255]), port))
+        .expect("send");
+    assert_no_icmp(&capture, "subnet broadcast must not answer");
 }
 
 /// A source that does not name a single host never gets an answer.
@@ -477,12 +471,11 @@ fn test_no_port_unreachable_for_bad_source() {
 
     for (name, src) in sources {
         let frame = raw_udp_frame(src, Ipv4Addr::LOOPBACK, port);
-        send(capture, &frame, addr).expect("send raw frame");
-        assert_no_icmp(capture, name);
+        capture.send(&frame, addr).expect("send raw frame");
+        assert_no_icmp(&capture, name);
     }
 
     route_remove(&fallback).expect("route_remove fallback");
-    close(capture).expect("close");
 }
 
 /// Converts a raw syscall return value into a result, like the safe wrappers do.
@@ -497,12 +490,12 @@ fn raw_result(ret: isize) -> Result<usize, SysError> {
 /// A send length far larger than any buffer is rejected before the kernel allocates for it.
 /// Before the limit check, this panicked the kernel and ended the whole test run.
 fn test_send_rejects_huge_length() {
-    let (fd, port) = open_udp();
+    let (socket, port) = open_udp();
     let dest = RawSockAddr::from(SockAddr::inet(Ipv4Addr::LOOPBACK, port));
     let buf = [0u8; 8];
 
     for len in [1usize << 40, usize::MAX, 1515] {
-        let ret = raw::send(fd.as_raw(), buf.as_ptr(), len, &dest);
+        let ret = raw::send(socket.as_fd().as_raw(), buf.as_ptr(), len, &dest);
         assert_eq!(
             raw_result(ret),
             Err(SysError::MessageTooLarge),
@@ -511,56 +504,55 @@ fn test_send_rejects_huge_length() {
     }
 
     // the kernel and the socket still work
-    send(fd, b"ok", SockAddr::inet(Ipv4Addr::LOOPBACK, port)).expect("send after rejection");
+    socket
+        .send(b"ok", SockAddr::inet(Ipv4Addr::LOOPBACK, port))
+        .expect("send after rejection");
     let mut out = [0u8; 8];
-    let reply = receive(fd, &mut out).expect("receive after rejection");
+    let reply = socket.receive(&mut out).expect("receive after rejection");
     assert_eq!(&reply.data, b"ok", "payload after rejection");
-
-    close(fd).expect("close");
 }
 
 /// A datagram to an address on lo's subnet that isn't ours is dropped, even with a socket on
 /// 0.0.0.0 and the matching port.
 fn test_drops_other_hosts() {
     let capture = open_lo_capture();
-    let (fd, port) = open_udp();
-    set_receive_timeout(fd, ICMP_TIMEOUT);
+    let (socket, port) = open_udp();
+    set_receive_timeout(&socket, ICMP_TIMEOUT);
 
-    send(fd, b"x", SockAddr::inet(Ipv4Addr([127, 0, 0, 2]), port)).expect("send");
+    socket
+        .send(b"x", SockAddr::inet(Ipv4Addr([127, 0, 0, 2]), port))
+        .expect("send");
 
     // the datagram did reach lo, so a timeout below means it was dropped, not never sent
     let mut frame = [0u8; 128];
-    let (saw_udp, _) = capture_icmp(capture, &mut frame);
+    let (saw_udp, _) = capture_icmp(&capture, &mut frame);
     assert!(saw_udp, "datagram must reach lo");
 
     let mut buf = [0u8; 8];
     assert_eq!(
-        receive(fd, &mut buf).map(|r| r.len()),
+        socket.receive(&mut buf).map(|r| r.len()),
         Err(SysError::TimedOut),
         "a datagram for another host must not be delivered"
     );
-
-    close(fd).expect("close");
-    close(capture).expect("close");
 }
 
 /// A datagram to lo's subnet broadcast is delivered.
 fn test_accepts_broadcast() {
-    let (fd, port) = open_udp();
-    set_receive_timeout(fd, ICMP_TIMEOUT);
+    let (socket, port) = open_udp();
+    set_receive_timeout(&socket, ICMP_TIMEOUT);
 
-    send(
-        fd,
-        b"broadcast",
-        SockAddr::inet(Ipv4Addr([127, 255, 255, 255]), port),
-    )
-    .expect("send");
+    socket
+        .send(
+            b"broadcast",
+            SockAddr::inet(Ipv4Addr([127, 255, 255, 255]), port),
+        )
+        .expect("send");
 
     let mut buf = [0u8; 16];
-    let reply = receive(fd, &mut buf).expect("a subnet broadcast must be delivered");
+    let reply = socket
+        .receive(&mut buf)
+        .expect("a subnet broadcast must be delivered");
     assert_eq!(reply.data, b"broadcast", "payload");
-
-    close(fd).expect("close");
 }
 
 /// Datagrams sent back to back on lo arrive in the order they were sent.
@@ -571,21 +563,19 @@ fn test_loopback_order() {
     // fits both the incoming queue and the socket's receive queue, so nothing is dropped
     const COUNT: u8 = 16;
 
-    let (fd, port) = open_udp();
-    set_receive_timeout(fd, ICMP_TIMEOUT);
+    let (socket, port) = open_udp();
+    set_receive_timeout(&socket, ICMP_TIMEOUT);
     let dest = SockAddr::inet(Ipv4Addr::LOOPBACK, port);
 
     for i in 0..COUNT {
-        send(fd, &[i], dest).expect("send");
+        socket.send(&[i], dest).expect("send");
     }
 
     let mut buf = [0u8; 8];
     for i in 0..COUNT {
-        let reply = receive(fd, &mut buf).expect("receive");
+        let reply = socket.receive(&mut buf).expect("receive");
         assert_eq!(reply.data, &[i], "datagram {i} out of order");
     }
-
-    close(fd).expect("close");
 }
 
 fn lo_id() -> InterfaceId {
@@ -602,33 +592,35 @@ fn other_id() -> Option<InterfaceId> {
 }
 
 /// Opens a UDP socket bound to `ip` on `interface`, on an ephemeral port.
-fn open_udp_on(ip: Ipv4Addr, interface: InterfaceId) -> (Fd, u16) {
-    let fd = socket(SocketType::Udp, SockAddr::inet_on(ip, 0, interface)).expect("socket open");
-    let port = ioctl(fd, Ioctl::SOCKET_GET_PORT, 0).expect("ioctl get port") as u16;
-    (fd, port)
+fn open_udp_on(ip: Ipv4Addr, interface: InterfaceId) -> (Socket, u16) {
+    let socket =
+        Socket::new(SocketType::Udp, SockAddr::inet_on(ip, 0, interface)).expect("socket open");
+    let port = bound_port(&socket);
+    (socket, port)
 }
 
 /// A socket bound to lo receives datagrams that arrive on lo, with or without an address. The
 /// source it reports has no interface, as for unbound sockets.
 fn test_bind_interface_receives() {
     for ip in [Ipv4Addr::UNSPECIFIED, Ipv4Addr::LOOPBACK] {
-        let (fd, port) = open_udp_on(ip, lo_id());
-        set_receive_timeout(fd, ICMP_TIMEOUT);
+        let (socket, port) = open_udp_on(ip, lo_id());
+        set_receive_timeout(&socket, ICMP_TIMEOUT);
         let (sender, sender_port) = open_udp();
 
-        send(sender, b"bound", SockAddr::inet(Ipv4Addr::LOOPBACK, port)).expect("send");
+        sender
+            .send(b"bound", SockAddr::inet(Ipv4Addr::LOOPBACK, port))
+            .expect("send");
 
         let mut buf = [0u8; 16];
-        let reply = receive(fd, &mut buf).expect("socket bound to lo must receive");
+        let reply = socket
+            .receive(&mut buf)
+            .expect("socket bound to lo must receive");
         assert_eq!(reply.data, b"bound", "payload ({ip})");
         assert_eq!(
             reply.src,
             SockAddr::inet(Ipv4Addr::LOOPBACK, sender_port),
             "source must be the sender, with no interface ({ip})"
         );
-
-        close(fd).expect("close");
-        close(sender).expect("close");
     }
 }
 
@@ -638,27 +630,25 @@ fn test_bind_interface_filters() {
     let Some(other) = other_id() else { return };
 
     let capture = open_lo_capture();
-    let (fd, port) = open_udp_on(Ipv4Addr::UNSPECIFIED, other);
-    set_receive_timeout(fd, ICMP_TIMEOUT);
+    let (socket, port) = open_udp_on(Ipv4Addr::UNSPECIFIED, other);
+    set_receive_timeout(&socket, ICMP_TIMEOUT);
     let (sender, _) = open_udp();
 
-    send(sender, b"x", SockAddr::inet(Ipv4Addr::LOOPBACK, port)).expect("send");
+    sender
+        .send(b"x", SockAddr::inet(Ipv4Addr::LOOPBACK, port))
+        .expect("send");
 
     let mut frame = [0u8; 128];
-    let (saw_udp, icmp) = capture_icmp(capture, &mut frame);
+    let (saw_udp, icmp) = capture_icmp(&capture, &mut frame);
     assert!(saw_udp, "datagram must reach lo");
     assert!(icmp.is_some(), "lo must answer with Port Unreachable");
 
     let mut buf = [0u8; 8];
     assert_eq!(
-        receive(fd, &mut buf).map(|r| r.len()),
+        socket.receive(&mut buf).map(|r| r.len()),
         Err(SysError::TimedOut),
         "a socket bound to another interface must not receive from lo"
     );
-
-    close(fd).expect("close");
-    close(sender).expect("close");
-    close(capture).expect("close");
 }
 
 /// A port can be bound once per interface, and a socket on any interface conflicts with all of
@@ -669,33 +659,31 @@ fn test_bind_interface_conflicts() {
     let on_lo = SockAddr::inet_on(Ipv4Addr::UNSPECIFIED, PORT, lo);
     let any = SockAddr::any_inet_with_port(PORT);
 
-    let fd = socket(SocketType::Udp, on_lo).expect("socket open on lo");
+    let socket = Socket::new(SocketType::Udp, on_lo).expect("socket open on lo");
     assert_eq!(
-        socket(SocketType::Udp, on_lo),
-        Err(SysError::AddressInUse),
+        Socket::new(SocketType::Udp, on_lo).err(),
+        Some(SysError::AddressInUse),
         "same port on the same interface must conflict"
     );
     assert_eq!(
-        socket(SocketType::Udp, any),
-        Err(SysError::AddressInUse),
+        Socket::new(SocketType::Udp, any).err(),
+        Some(SysError::AddressInUse),
         "any interface must conflict with a bound interface"
     );
 
     if let Some(other) = other_id() {
         let on_other = SockAddr::inet_on(Ipv4Addr::UNSPECIFIED, PORT, other);
-        let fd_other =
-            socket(SocketType::Udp, on_other).expect("same port on another interface must bind");
-        close(fd_other).expect("close");
+        let _socket_other = Socket::new(SocketType::Udp, on_other)
+            .expect("same port on another interface must bind");
     }
-    close(fd).expect("close");
+    drop(socket);
 
-    let fd = socket(SocketType::Udp, any).expect("socket open on any interface");
+    let _socket = Socket::new(SocketType::Udp, any).expect("socket open on any interface");
     assert_eq!(
-        socket(SocketType::Udp, on_lo),
-        Err(SysError::AddressInUse),
+        Socket::new(SocketType::Udp, on_lo).err(),
+        Some(SysError::AddressInUse),
         "a bound interface must conflict with any interface"
     );
-    close(fd).expect("close");
 }
 
 /// Binding fails for an address the host doesn't own, on lo's subnet or off it, while one of
@@ -703,36 +691,37 @@ fn test_bind_interface_conflicts() {
 fn test_bind_rejects_foreign_address() {
     for ip in [Ipv4Addr([127, 0, 0, 2]), Ipv4Addr([10, 1, 2, 3])] {
         assert_eq!(
-            socket(SocketType::Udp, SockAddr::inet(ip, 0)),
-            Err(SysError::AddressUnavailable),
+            Socket::new(SocketType::Udp, SockAddr::inet(ip, 0)).err(),
+            Some(SysError::AddressUnavailable),
             "{ip} is not an address of this host"
         );
     }
 
-    let fd = socket(SocketType::Udp, SockAddr::inet(Ipv4Addr::LOOPBACK, 0))
+    Socket::new(SocketType::Udp, SockAddr::inet(Ipv4Addr::LOOPBACK, 0))
         .expect("an address of this host must bind");
-    close(fd).expect("close");
 }
 
 /// Binding fails for an interface that doesn't exist, and for an address the interface doesn't
 /// own, even if another interface does.
 fn test_bind_interface_rejects() {
     assert_eq!(
-        socket(
+        Socket::new(
             SocketType::Udp,
             SockAddr::inet_on(Ipv4Addr::UNSPECIFIED, 0, InterfaceId(999))
-        ),
-        Err(SysError::NoDevice),
+        )
+        .err(),
+        Some(SysError::NoDevice),
         "unknown interface must return NoDevice"
     );
 
     if let Some(other) = other_id() {
         assert_eq!(
-            socket(
+            Socket::new(
                 SocketType::Udp,
                 SockAddr::inet_on(Ipv4Addr::LOOPBACK, 0, other)
-            ),
-            Err(SysError::AddressUnavailable),
+            )
+            .err(),
+            Some(SysError::AddressUnavailable),
             "an address owned by lo must not bind on another interface"
         );
     }
@@ -740,16 +729,18 @@ fn test_bind_interface_rejects() {
 
 /// Interface 0 is "any interface": it binds and receives like an unbound socket.
 fn test_bind_interface_zero_is_any() {
-    let (fd, port) = open_udp_on(Ipv4Addr::UNSPECIFIED, InterfaceId(0));
-    set_receive_timeout(fd, ICMP_TIMEOUT);
+    let (socket, port) = open_udp_on(Ipv4Addr::UNSPECIFIED, InterfaceId(0));
+    set_receive_timeout(&socket, ICMP_TIMEOUT);
 
-    send(fd, b"any", SockAddr::inet(Ipv4Addr::LOOPBACK, port)).expect("send");
+    socket
+        .send(b"any", SockAddr::inet(Ipv4Addr::LOOPBACK, port))
+        .expect("send");
 
     let mut buf = [0u8; 8];
-    let reply = receive(fd, &mut buf).expect("interface 0 must receive like any interface");
+    let reply = socket
+        .receive(&mut buf)
+        .expect("interface 0 must receive like any interface");
     assert_eq!(reply.data, b"any", "payload");
-
-    close(fd).expect("close");
 }
 
 /// Sends from a bound socket only use routes on its interface. Another interface has no route
@@ -760,27 +751,26 @@ fn test_bind_interface_zero_is_any() {
 /// route on it.
 fn test_bound_send_uses_interface() {
     let (receiver, port) = open_udp();
-    set_receive_timeout(receiver, ICMP_TIMEOUT);
+    set_receive_timeout(&receiver, ICMP_TIMEOUT);
     let dest = SockAddr::inet(Ipv4Addr::LOOPBACK, port);
 
     let (on_lo, _) = open_udp_on(Ipv4Addr::UNSPECIFIED, lo_id());
-    send(on_lo, b"lo", dest).expect("send from a socket bound to lo");
+    on_lo
+        .send(b"lo", dest)
+        .expect("send from a socket bound to lo");
     let mut buf = [0u8; 8];
-    let reply = receive(receiver, &mut buf).expect("receive");
+    let reply = receiver.receive(&mut buf).expect("receive");
     assert_eq!(reply.data, b"lo", "payload");
-    close(on_lo).expect("close");
+    drop(on_lo);
 
     if let Some(other) = other_id() {
         let (on_other, _) = open_udp_on(Ipv4Addr::UNSPECIFIED, other);
         assert_eq!(
-            send(on_other, b"x", dest),
+            on_other.send(b"x", dest),
             Err(SysError::NetworkUnreachable),
             "a socket bound to another interface must not send through lo"
         );
-        close(on_other).expect("close");
     }
-
-    close(receiver).expect("close");
 }
 
 /// Addresses with non-zero padding are rejected, so the padding can carry new fields later
@@ -852,8 +842,8 @@ fn test_checksum_verified() {
 
     let capture = open_lo_capture();
     let lo = SockAddr::link(Some(lo_id()), Some(ETHERTYPE_IPV4));
-    let (fd, port) = open_udp();
-    set_receive_timeout(fd, ICMP_TIMEOUT);
+    let (socket, port) = open_udp();
+    set_receive_timeout(&socket, ICMP_TIMEOUT);
 
     let valid = checksummed_udp_frame(port, PAYLOAD);
     let sum = u16::from_be_bytes([valid[UDP_SUM], valid[UDP_SUM + 1]]);
@@ -861,9 +851,9 @@ fn test_checksum_verified() {
 
     let mut bad = valid.clone();
     bad[UDP_SUM..UDP_SUM + 2].copy_from_slice(&(sum ^ 1).to_be_bytes());
-    send(capture, &bad, lo).expect("send raw frame");
+    capture.send(&bad, lo).expect("send raw frame");
     assert_eq!(
-        receive(fd, &mut buf).map(|r| r.len()),
+        socket.receive(&mut buf).map(|r| r.len()),
         Err(SysError::TimedOut),
         "a wrong checksum must be dropped"
     );
@@ -871,13 +861,12 @@ fn test_checksum_verified() {
     let mut none = valid.clone();
     none[UDP_SUM..UDP_SUM + 2].copy_from_slice(&[0, 0]);
     for (what, frame) in [("valid checksum", &valid), ("no checksum", &none)] {
-        send(capture, frame, lo).expect("send raw frame");
-        let reply = receive(fd, &mut buf).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+        capture.send(frame, lo).expect("send raw frame");
+        let reply = socket
+            .receive(&mut buf)
+            .unwrap_or_else(|e| panic!("{what}: {e:?}"));
         assert_eq!(reply.data, PAYLOAD, "payload ({what})");
     }
-
-    close(fd).expect("close");
-    close(capture).expect("close");
 }
 
 /// A datagram with a wrong checksum to an unbound port gets no Port Unreachable, while the same
@@ -888,9 +877,9 @@ fn test_no_port_unreachable_for_bad_checksum() {
     let port = unbound_port();
 
     let valid = checksummed_udp_frame(port, b"x");
-    send(capture, &valid, lo).expect("send raw frame");
+    capture.send(&valid, lo).expect("send raw frame");
     let mut buf = [0u8; 128];
-    let (_, icmp) = capture_icmp(capture, &mut buf);
+    let (_, icmp) = capture_icmp(&capture, &mut buf);
     assert!(
         icmp.is_some(),
         "a valid checksum to an unbound port must be answered"
@@ -898,18 +887,16 @@ fn test_no_port_unreachable_for_bad_checksum() {
 
     let mut bad = valid;
     bad[UDP_SUM] ^= 0xff;
-    send(capture, &bad, lo).expect("send raw frame");
-    assert_no_icmp(capture, "a wrong checksum must not be answered");
-
-    close(capture).expect("close");
+    capture.send(&bad, lo).expect("send raw frame");
+    assert_no_icmp(&capture, "a wrong checksum must not be answered");
 }
 
 /// A checksum that computes to 0 is sent as 0xffff, since 0 means "no checksum" (RFC 768), and
 /// the receiver accepts it.
 fn test_zero_checksum_sent_as_ones() {
     let capture = open_lo_capture();
-    let (fd, port) = open_udp();
-    set_receive_timeout(fd, ICMP_TIMEOUT);
+    let (socket, port) = open_udp();
+    set_receive_timeout(&socket, ICMP_TIMEOUT);
 
     // the segment the kernel will build, with a zero payload word. Adding a word equal to its
     // checksum makes the sum all ones, so the computed checksum becomes 0.
@@ -920,11 +907,13 @@ fn test_zero_checksum_sent_as_ones() {
     let lo = Ipv4Addr::LOOPBACK;
     let payload = udp_checksum(lo, lo, &segment).to_be_bytes();
 
-    send(fd, &payload, SockAddr::inet(lo, port)).expect("send");
+    socket
+        .send(&payload, SockAddr::inet(lo, port))
+        .expect("send");
 
     let mut frame = [0u8; 128];
     loop {
-        let _ = receive(capture, &mut frame).expect("datagram must reach lo");
+        let _ = capture.receive(&mut frame).expect("datagram must reach lo");
         let dest_port = u16::from_be_bytes([frame[L4_START + 2], frame[L4_START + 3]]);
         if frame[IP_PROTO] == IPPROTO_UDP && dest_port == port {
             break;
@@ -937,11 +926,10 @@ fn test_zero_checksum_sent_as_ones() {
     );
 
     let mut buf = [0u8; 8];
-    let reply = receive(fd, &mut buf).expect("an all ones checksum must be accepted");
+    let reply = socket
+        .receive(&mut buf)
+        .expect("an all ones checksum must be accepted");
     assert_eq!(reply.data, &payload, "payload");
-
-    close(fd).expect("close");
-    close(capture).expect("close");
 }
 
 #[unsafe(no_mangle)]

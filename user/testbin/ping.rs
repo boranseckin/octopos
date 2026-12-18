@@ -3,8 +3,8 @@
 
 use user::prelude::*;
 
-use user::io::{Ioctl, close, ioctl};
-use user::net::{SocketType, receive, send, socket};
+use user::io::{Ioctl, ioctl};
+use user::net::{Socket, SocketType};
 use user::process::uptime;
 
 const ICMP_ECHO_REPLY: u8 = 0;
@@ -47,19 +47,26 @@ fn checksum(data: &[u8]) -> u16 {
     !(sum as u16)
 }
 
-fn open_ping(ident: u16) -> Result<(Fd, u16), SysError> {
-    let fd = socket(SocketType::Ping, SockAddr::any_inet_with_port(ident))?;
-    let ident = ioctl(fd, Ioctl::SOCKET_GET_PORT, 0).expect("ioctl get ident") as u16;
-    Ok((fd, ident))
+/// The ident a ping socket was bound to. Only tests need it, so `Socket` has no method for it.
+fn port(socket: &Socket) -> u16 {
+    ioctl(socket.as_fd(), Ioctl::SOCKET_GET_PORT, 0).expect("ioctl get ident") as u16
+}
+
+fn open_ping(ident: u16) -> Result<(Socket, u16), SysError> {
+    let socket = Socket::new(SocketType::Ping, SockAddr::any_inet_with_port(ident))?;
+    let ident = port(&socket);
+    Ok((socket, ident))
 }
 
 /// Sends an Echo Request to loopback and checks every field of the reply.
-fn ping_loopback(fd: Fd, ident: u16, seq: u16, request: &[u8]) {
-    let n = send(fd, request, SockAddr::inet(Ipv4Addr::LOOPBACK, 0)).expect("send");
+fn ping_loopback(socket: &Socket, ident: u16, seq: u16, request: &[u8]) {
+    let n = socket
+        .send(request, SockAddr::inet(Ipv4Addr::LOOPBACK, 0))
+        .expect("send");
     assert_eq!(n, request.len(), "send must return message length");
 
     let mut buf = [0u8; 64];
-    let reply = receive(fd, &mut buf).expect("receive");
+    let reply = socket.receive(&mut buf).expect("receive");
 
     assert_eq!(
         reply.src,
@@ -92,31 +99,27 @@ fn ping_loopback(fd: Fd, ident: u16, seq: u16, request: &[u8]) {
 
 /// A well-formed Echo Request to loopback gets a matching Echo Reply.
 fn test_echo_round_trip() {
-    let (fd, ident) = open_ping(0).expect("socket open");
+    let (socket, ident) = open_ping(0).expect("socket open");
 
     let mut request = [0u8; 64];
     let len = echo_request(&mut request, 0, 7, 0, PAYLOAD);
-    ping_loopback(fd, ident, 7, &request[..len]);
-
-    close(fd).expect("close");
+    ping_loopback(&socket, ident, 7, &request[..len]);
 }
 
 /// The kernel must overwrite the user's ident and recompute the checksum, so garbage in both
 /// fields still produces a valid reply addressed to this socket.
 fn test_ident_and_checksum_overwritten() {
-    let (fd, ident) = open_ping(0).expect("socket open");
+    let (socket, ident) = open_ping(0).expect("socket open");
 
     let mut request = [0u8; 64];
     let len = echo_request(&mut request, ident ^ 0xbeef, 3, 0xdead, PAYLOAD);
-    ping_loopback(fd, ident, 3, &request[..len]);
-
-    close(fd).expect("close");
+    ping_loopback(&socket, ident, 3, &request[..len]);
 }
 
 /// Replies are delivered by ident, so each socket receives only its own.
 fn test_demux_by_ident() {
-    let (fd1, ident1) = open_ping(0).expect("socket open");
-    let (fd2, ident2) = open_ping(0).expect("socket open");
+    let (socket1, ident1) = open_ping(0).expect("socket open");
+    let (socket2, ident2) = open_ping(0).expect("socket open");
     assert_ne!(ident1, ident2, "ephemeral idents must be unique");
 
     let mut request = [0u8; 64];
@@ -124,57 +127,52 @@ fn test_demux_by_ident() {
     let dest = SockAddr::inet(Ipv4Addr::LOOPBACK, 0);
 
     // both replies are queued before either socket receives
-    send(fd1, &request[..len], dest).expect("send");
-    send(fd2, &request[..len], dest).expect("send");
+    socket1.send(&request[..len], dest).expect("send");
+    socket2.send(&request[..len], dest).expect("send");
 
     let mut buf = [0u8; 64];
-    let reply1 = receive(fd1, &mut buf).expect("receive");
+    let reply1 = socket1.receive(&mut buf).expect("receive");
     assert!(reply1.len() >= ICMP_HEADER_SIZE, "reply too short");
     assert_eq!(
         u16::from_be_bytes([buf[4], buf[5]]),
         ident1,
-        "fd1 got another socket's reply"
+        "socket1 got another socket's reply"
     );
 
-    let reply2 = receive(fd2, &mut buf).expect("receive");
+    let reply2 = socket2.receive(&mut buf).expect("receive");
     assert!(reply2.len() >= ICMP_HEADER_SIZE, "reply too short");
     assert_eq!(
         u16::from_be_bytes([buf[4], buf[5]]),
         ident2,
-        "fd2 got another socket's reply"
+        "socket2 got another socket's reply"
     );
-
-    close(fd1).expect("close");
-    close(fd2).expect("close");
 }
 
 /// Ephemeral idents are never 0, which is reserved for "pick one".
 fn test_ephemeral_ident() {
-    let (fd, ident) = open_ping(0).expect("socket open");
+    let (_socket, ident) = open_ping(0).expect("socket open");
     assert_ne!(ident, 0, "ephemeral ident must not be 0");
-    close(fd).expect("close");
 }
 
 /// Binding an ident that is already in use fails, and it can be reused after closing.
 fn test_duplicate_ident() {
-    let (fd, ident) = open_ping(4242).expect("socket open");
+    let (socket, ident) = open_ping(4242).expect("socket open");
     assert_eq!(ident, 4242, "explicit ident must be kept");
 
     assert_eq!(
-        open_ping(4242).map(|(fd, _)| fd),
-        Err(SysError::AddressInUse),
+        open_ping(4242).err(),
+        Some(SysError::AddressInUse),
         "duplicate ident must return AddressInUse"
     );
 
-    close(fd).expect("close");
+    drop(socket);
 
-    let (fd, _) = open_ping(4242).expect("socket reopen after close");
-    close(fd).expect("close");
+    open_ping(4242).expect("socket reopen after close");
 }
 
 /// Ping sockets only send Echo Requests, and only full ICMP headers.
 fn test_reject_invalid_messages() {
-    let (fd, _) = open_ping(0).expect("socket open");
+    let (socket, _) = open_ping(0).expect("socket open");
     let dest = SockAddr::inet(Ipv4Addr::LOOPBACK, 0);
 
     let mut request = [0u8; 64];
@@ -182,7 +180,7 @@ fn test_reject_invalid_messages() {
 
     request[0] = ICMP_ECHO_REPLY;
     assert_eq!(
-        send(fd, &request[..len], dest),
+        socket.send(&request[..len], dest),
         Err(SysError::InvalidArgument),
         "non Echo Request type must be rejected"
     );
@@ -190,32 +188,32 @@ fn test_reject_invalid_messages() {
     request[0] = ICMP_ECHO_REQUEST;
     request[1] = 1;
     assert_eq!(
-        send(fd, &request[..len], dest),
+        socket.send(&request[..len], dest),
         Err(SysError::InvalidArgument),
         "non-zero code must be rejected"
     );
 
     request[1] = 0;
     assert_eq!(
-        send(fd, &request[..ICMP_HEADER_SIZE - 1], dest),
+        socket.send(&request[..ICMP_HEADER_SIZE - 1], dest),
         Err(SysError::InvalidArgument),
         "message shorter than the ICMP header must be rejected"
     );
-
-    close(fd).expect("close");
 }
 
 /// Ping sockets share the receive queue with UDP, so the timeout applies to them too.
 fn test_receive_timeout() {
     const TIMEOUT: usize = 3;
 
-    let (fd, _) = open_ping(0).expect("socket open");
-    ioctl(fd, Ioctl::SOCKET_SET_RECV_TIMEOUT, TIMEOUT).expect("ioctl set receive timeout");
+    let (socket, _) = open_ping(0).expect("socket open");
+    socket
+        .set_recv_timeout(TIMEOUT)
+        .expect("set receive timeout");
 
     let start = uptime();
     let mut buf = [0u8; 64];
     assert_eq!(
-        receive(fd, &mut buf).map(|r| r.len()),
+        socket.receive(&mut buf).map(|r| r.len()),
         Err(SysError::TimedOut),
         "receive with no request sent must time out"
     );
@@ -227,10 +225,12 @@ fn test_receive_timeout() {
     // a reply still arrives before the timeout
     let mut request = [0u8; 64];
     let len = echo_request(&mut request, 0, 9, 0, PAYLOAD);
-    send(fd, &request[..len], SockAddr::inet(Ipv4Addr::LOOPBACK, 0)).expect("send");
-    receive(fd, &mut buf).expect("reply must arrive before the timeout");
-
-    close(fd).expect("close");
+    socket
+        .send(&request[..len], SockAddr::inet(Ipv4Addr::LOOPBACK, 0))
+        .expect("send");
+    socket
+        .receive(&mut buf)
+        .expect("reply must arrive before the timeout");
 }
 
 /// Echo requests are only answered when sent to one of our own addresses.
@@ -243,21 +243,23 @@ fn test_no_reply_unless_unicast() {
     ];
 
     for (what, dest) in cases {
-        let (fd, _) = open_ping(0).expect("socket open");
-        ioctl(fd, Ioctl::SOCKET_SET_RECV_TIMEOUT, TIMEOUT).expect("ioctl set receive timeout");
+        let (socket, _) = open_ping(0).expect("socket open");
+        socket
+            .set_recv_timeout(TIMEOUT)
+            .expect("set receive timeout");
 
         let mut request = [0u8; 64];
         let len = echo_request(&mut request, 0, 1, 0, PAYLOAD);
-        send(fd, &request[..len], SockAddr::inet(dest, 0)).expect("send");
+        socket
+            .send(&request[..len], SockAddr::inet(dest, 0))
+            .expect("send");
 
         let mut buf = [0u8; 64];
         assert_eq!(
-            receive(fd, &mut buf).map(|r| r.len()),
+            socket.receive(&mut buf).map(|r| r.len()),
             Err(SysError::TimedOut),
             "no reply expected for {what}"
         );
-
-        close(fd).expect("close");
     }
 }
 

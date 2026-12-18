@@ -3,9 +3,9 @@
 
 use user::prelude::*;
 
-use user::fs::{mkdir, open, unlink};
-use user::io::{Ioctl, close, dup, ioctl, read, write};
-use user::net::{SocketType, receive, send, socket};
+use user::fs::{mkdir, unlink};
+use user::io::{close, dup};
+use user::net::{Socket, SocketType};
 
 use user::dns::{self, DnsError};
 use user::process::{fork, wait};
@@ -284,14 +284,15 @@ type Respond = fn(usize, u16) -> Vec<(From, Vec<u8>)>;
 ///
 /// The socket is bound before forking, so it exists before the resolver sends anything.
 fn fake_server(port: u16, count: usize, respond: Respond) {
-    let fd = socket(SocketType::Udp, SockAddr::any_inet_with_port(port)).expect("bind server");
+    let server =
+        Socket::new(SocketType::Udp, SockAddr::any_inet_with_port(port)).expect("bind server");
 
     if fork().expect("fork") == 0 {
         // no panics in here: the exit code carries the result
-        let Ok(other) = socket(SocketType::Udp, SockAddr::any_inet()) else {
+        let Ok(other) = Socket::new(SocketType::Udp, SockAddr::any_inet()) else {
             exit(BAD_QUERY);
         };
-        if ioctl(fd, Ioctl::SOCKET_SET_RECV_TIMEOUT, SERVER_WAIT).is_err() {
+        if server.set_recv_timeout(SERVER_WAIT).is_err() {
             exit(BAD_QUERY);
         }
 
@@ -299,7 +300,7 @@ fn fake_server(port: u16, count: usize, respond: Respond) {
         let mut received = 0;
 
         while received < count {
-            let reply = match receive(fd, &mut buf) {
+            let reply = match server.receive(&mut buf) {
                 Ok(r) => r,
                 Err(SysError::TimedOut) => break,
                 Err(_) => exit(BAD_QUERY),
@@ -314,10 +315,10 @@ fn fake_server(port: u16, count: usize, respond: Respond) {
             let id = u16::from_be_bytes([query[0], query[1]]);
             for (from, msg) in respond(received, id) {
                 let via = match from {
-                    From::Server => fd,
-                    From::Other => other,
+                    From::Server => &server,
+                    From::Other => &other,
                 };
-                if send(via, &msg, reply.src).is_err() {
+                if via.send(&msg, reply.src).is_err() {
                     exit(BAD_QUERY);
                 }
             }
@@ -328,7 +329,8 @@ fn fake_server(port: u16, count: usize, respond: Respond) {
         exit(received);
     }
 
-    close(fd).expect("close");
+    // Only the child serves; the parent's copy must not keep the port bound once it exits.
+    drop(server);
 }
 
 /// Waits for the fake server and returns how many queries it received.
@@ -447,6 +449,8 @@ fn test_query_closes_socket() {
 }
 
 /// Number of file descriptors this process has open beyond stdin, stdout and stderr.
+///
+/// This measures the fd table itself, so it uses the raw calls rather than an owning type.
 fn open_fds() -> usize {
     // dup() returns the lowest free descriptor, so it shows how many are taken
     let fd = dup(Fd::STDIN).expect("dup");
@@ -460,13 +464,9 @@ fn write_resolv(content: &str) {
         Err(e) => panic!("mkdir {RESOLV_DIR}: {e:?}"),
     }
 
-    let fd = open(
-        RESOLV_PATH,
-        OpenFlag::CREATE | OpenFlag::WRITE_ONLY | OpenFlag::TRUNCATE,
-    )
-    .expect("open resolv");
-    write(fd, content.as_bytes()).expect("write resolv");
-    close(fd).expect("close");
+    let mut file = File::create(RESOLV_PATH).expect("open resolv");
+    file.write_all(content.as_bytes()).expect("write resolv");
+    file.close().expect("close");
 }
 
 fn remove_resolv() {
@@ -506,15 +506,15 @@ fn test_resolve_uses_file() {
 
 /// Returns the contents of /etc/resolv, or `None` if it doesn't exist.
 fn read_resolv() -> Option<String> {
-    let fd = match open(RESOLV_PATH, OpenFlag::READ_ONLY) {
-        Ok(fd) => fd,
+    let mut file = match File::open(RESOLV_PATH) {
+        Ok(file) => file,
         Err(SysError::NoEntry) => return None,
         Err(e) => panic!("open {RESOLV_PATH}: {e:?}"),
     };
 
     let mut buf = [0u8; 256];
-    let n = read(fd, &mut buf).expect("read resolv");
-    close(fd).expect("close");
+    let n = file.read(&mut buf).expect("read resolv");
+    file.close().expect("close");
 
     Some(String::from(
         str::from_utf8(&buf[..n]).expect("resolv must be UTF-8"),
@@ -523,8 +523,10 @@ fn read_resolv() -> Option<String> {
 
 /// init creates /etc and removes any /etc/resolv left by a previous boot.
 fn test_boot_state() {
-    let fd = open(RESOLV_DIR, OpenFlag::READ_ONLY).expect("init must create /etc");
-    close(fd).expect("close");
+    File::open(RESOLV_DIR)
+        .expect("init must create /etc")
+        .close()
+        .expect("close");
     assert_eq!(read_resolv(), None, "init must remove /etc/resolv at boot");
 }
 

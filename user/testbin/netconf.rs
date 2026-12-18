@@ -3,11 +3,10 @@
 
 use user::prelude::*;
 
-use user::io::close;
 use user::net::{
-    Interface, InterfaceId, RouteEntry, RouteFlag, RouteKind, RouteOwner, SocketType,
+    Interface, InterfaceId, RouteEntry, RouteFlag, RouteKind, RouteOwner, Socket, SocketType,
     interface_get, interface_iter, interface_set_ipv4, loopback, route_add, route_get,
-    route_remove, send, socket,
+    route_remove,
 };
 use user::syscall::RawInterface;
 
@@ -259,7 +258,7 @@ fn test_route_add_replace_remove() {
 
 /// A static route is used for sending, and removing it makes the destination unreachable.
 fn test_route_is_used() {
-    let fd = socket(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
+    let socket = Socket::new(SocketType::Udp, SockAddr::any_inet()).expect("socket open");
     let dest = SockAddr::inet(Ipv4Addr([10, 99, 0, 1]), 9);
 
     // with a default route (e.g. from DHCP) every destination is reachable, so only check
@@ -267,7 +266,7 @@ fn test_route_is_used() {
     let has_default = routes().iter().flatten().any(|r| r.prefix_len == 0);
     if !has_default {
         assert_eq!(
-            send(fd, b"x", dest),
+            socket.send(b"x", dest),
             Err(SysError::NetworkUnreachable),
             "send without a route must be unreachable"
         );
@@ -275,18 +274,20 @@ fn test_route_is_used() {
 
     let route = test_route();
     route_add(&route, 0).expect("route_add");
-    assert_eq!(send(fd, b"x", dest), Ok(1), "send through the static route");
+    assert_eq!(
+        socket.send(b"x", dest),
+        Ok(1),
+        "send through the static route"
+    );
     route_remove(&route).expect("route_remove");
 
     if !has_default {
         assert_eq!(
-            send(fd, b"x", dest),
+            socket.send(b"x", dest),
             Err(SysError::NetworkUnreachable),
             "send after removing the route must be unreachable"
         );
     }
-
-    close(fd).expect("close");
 }
 
 /// Invalid routes are rejected, and none of them end up in the table.

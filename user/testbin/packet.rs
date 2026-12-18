@@ -3,8 +3,8 @@
 
 use user::prelude::*;
 
-use user::io::{Ioctl, close, ioctl};
-use user::net::{InterfaceId, MacAddr, SocketType, loopback, receive, send, socket};
+use user::io::{Ioctl, ioctl};
+use user::net::{InterfaceId, MacAddr, Socket, SocketType, loopback};
 use user::process::uptime;
 
 const ETH_HEADER_SIZE: usize = 14;
@@ -27,14 +27,17 @@ fn loopback_id() -> InterfaceId {
     loopback().expect("loopback interface").unwrap().id
 }
 
-fn open_packet(interface: Option<InterfaceId>, ether_type: Option<u16>) -> Result<Fd, SysError> {
-    let fd = socket(SocketType::Packet, SockAddr::link(interface, ether_type))?;
-    set_receive_timeout(fd, 3 * TIMEOUT);
-    Ok(fd)
+fn open_packet(
+    interface: Option<InterfaceId>,
+    ether_type: Option<u16>,
+) -> Result<Socket, SysError> {
+    let socket = Socket::new(SocketType::Packet, SockAddr::link(interface, ether_type))?;
+    set_receive_timeout(&socket, 3 * TIMEOUT);
+    Ok(socket)
 }
 
-fn set_receive_timeout(fd: Fd, ticks: usize) {
-    ioctl(fd, Ioctl::SOCKET_SET_RECV_TIMEOUT, ticks).expect("ioctl set receive timeout");
+fn set_receive_timeout(socket: &Socket, ticks: usize) {
+    socket.set_recv_timeout(ticks).expect("set receive timeout");
 }
 
 /// Writes an Ethernet frame into `buf` and returns its length.
@@ -49,12 +52,12 @@ fn frame(buf: &mut [u8], src: MacAddr, ether_type: u16, payload: &[u8]) -> usize
     len
 }
 
-/// Asserts that no frame arrives on `fd` within `TIMEOUT`.
-fn assert_nothing_received(fd: Fd, msg: &str) {
-    set_receive_timeout(fd, TIMEOUT);
+/// Asserts that no frame arrives on `socket` within `TIMEOUT`.
+fn assert_nothing_received(socket: &Socket, msg: &str) {
+    set_receive_timeout(socket, TIMEOUT);
     let mut buf = [0u8; 64];
     assert_eq!(
-        receive(fd, &mut buf).map(|r| r.len()),
+        socket.receive(&mut buf).map(|r| r.len()),
         Err(SysError::TimedOut),
         "{msg}"
     );
@@ -64,27 +67,28 @@ fn assert_nothing_received(fd: Fd, msg: &str) {
 fn test_open_close() {
     let lo = loopback_id();
 
-    let fd = open_packet(Some(lo), Some(ETHERTYPE_TEST)).expect("socket open");
-    close(fd).expect("close");
+    let socket = open_packet(Some(lo), Some(ETHERTYPE_TEST)).expect("socket open");
+    drop(socket);
 
-    let fd = open_packet(Some(lo), Some(ETHERTYPE_TEST)).expect("socket reopen after close");
-    close(fd).expect("close");
+    open_packet(Some(lo), Some(ETHERTYPE_TEST)).expect("socket reopen after close");
 }
 
 /// A frame sent on lo comes back unchanged, with the link-layer source filled in.
 fn test_round_trip() {
     let lo = loopback_id();
-    let fd = open_packet(Some(lo), Some(ETHERTYPE_TEST)).expect("socket open");
+    let socket = open_packet(Some(lo), Some(ETHERTYPE_TEST)).expect("socket open");
 
     let mut out = [0u8; 64];
     let len = frame(&mut out, TEST_SRC_MAC, ETHERTYPE_TEST, PAYLOAD);
 
     // interface None falls back to the bound interface
-    let n = send(fd, &out[..len], SockAddr::any_link()).expect("send");
+    let n = socket
+        .send(&out[..len], SockAddr::any_link())
+        .expect("send");
     assert_eq!(n, len, "send must return frame length");
 
     let mut buf = [0u8; 64];
-    let reply = receive(fd, &mut buf).expect("receive");
+    let reply = socket.receive(&mut buf).expect("receive");
 
     assert_eq!(
         reply.data,
@@ -100,47 +104,50 @@ fn test_round_trip() {
         },
         "source must carry the receiving interface, EtherType and source MAC"
     );
-
-    close(fd).expect("close");
 }
 
 /// Sockets only receive frames of the EtherType they are bound to.
 fn test_ethertype_filter() {
     let lo = loopback_id();
-    let fd_test = open_packet(Some(lo), Some(ETHERTYPE_TEST)).expect("socket open");
-    let fd_test2 = open_packet(Some(lo), Some(ETHERTYPE_TEST2)).expect("socket open");
+    let socket_test = open_packet(Some(lo), Some(ETHERTYPE_TEST)).expect("socket open");
+    let socket_test2 = open_packet(Some(lo), Some(ETHERTYPE_TEST2)).expect("socket open");
 
     let mut out = [0u8; 64];
     let len = frame(&mut out, TEST_SRC_MAC, ETHERTYPE_TEST2, PAYLOAD);
-    send(fd_test2, &out[..len], SockAddr::any_link()).expect("send");
+    socket_test2
+        .send(&out[..len], SockAddr::any_link())
+        .expect("send");
 
     let mut buf = [0u8; 64];
-    let reply = receive(fd_test2, &mut buf).expect("matching socket must receive");
+    let reply = socket_test2
+        .receive(&mut buf)
+        .expect("matching socket must receive");
     assert_eq!(reply.data, &out[..len], "frame mismatch");
 
     assert_nothing_received(
-        fd_test,
+        &socket_test,
         "socket bound to another EtherType must not receive",
     );
-
-    close(fd_test).expect("close");
-    close(fd_test2).expect("close");
 }
 
 /// Every matching socket gets its own copy: two on the same filter, plus one on all EtherTypes.
 fn test_fan_out_to_packet_sockets() {
     let lo = loopback_id();
-    let fd1 = open_packet(Some(lo), Some(ETHERTYPE_TEST)).expect("socket open");
-    let fd2 = open_packet(Some(lo), Some(ETHERTYPE_TEST)).expect("socket open");
-    let fd_all = open_packet(Some(lo), None).expect("socket open");
+    let socket1 = open_packet(Some(lo), Some(ETHERTYPE_TEST)).expect("socket open");
+    let socket2 = open_packet(Some(lo), Some(ETHERTYPE_TEST)).expect("socket open");
+    let socket_all = open_packet(Some(lo), None).expect("socket open");
 
     let mut out = [0u8; 64];
     let len = frame(&mut out, TEST_SRC_MAC, ETHERTYPE_TEST, PAYLOAD);
-    send(fd1, &out[..len], SockAddr::any_link()).expect("send");
+    socket1
+        .send(&out[..len], SockAddr::any_link())
+        .expect("send");
 
-    for fd in [fd1, fd2, fd_all] {
+    for socket in [&socket1, &socket2, &socket_all] {
         let mut buf = [0u8; 64];
-        let reply = receive(fd, &mut buf).expect("every matching socket must receive");
+        let reply = socket
+            .receive(&mut buf)
+            .expect("every matching socket must receive");
         assert_eq!(reply.data, &out[..len], "frame mismatch");
         assert_eq!(
             reply.src,
@@ -152,10 +159,6 @@ fn test_fan_out_to_packet_sockets() {
             "an all-EtherType socket must report the frame's real EtherType"
         );
     }
-
-    close(fd1).expect("close");
-    close(fd2).expect("close");
-    close(fd_all).expect("close");
 }
 
 /// A packet socket sees IPv4 traffic without taking it away from the kernel's UDP socket.
@@ -164,17 +167,23 @@ fn test_fan_out_with_kernel() {
     const UDP_HEADER_SIZE: usize = 8;
 
     let lo = loopback_id();
-    let fd_packet = open_packet(Some(lo), Some(ETHERTYPE_IPV4)).expect("packet socket open");
-    let fd_udp = socket(SocketType::Udp, SockAddr::any_inet()).expect("udp socket open");
-    let port = ioctl(fd_udp, Ioctl::SOCKET_GET_PORT, 0).expect("ioctl get port") as u16;
+    let socket_packet = open_packet(Some(lo), Some(ETHERTYPE_IPV4)).expect("packet socket open");
+    let socket_udp = Socket::new(SocketType::Udp, SockAddr::any_inet()).expect("udp socket open");
+    let port = ioctl(socket_udp.as_fd(), Ioctl::SOCKET_GET_PORT, 0).expect("ioctl get port") as u16;
 
-    send(fd_udp, PAYLOAD, SockAddr::inet(Ipv4Addr::LOOPBACK, port)).expect("udp send");
+    socket_udp
+        .send(PAYLOAD, SockAddr::inet(Ipv4Addr::LOOPBACK, port))
+        .expect("udp send");
 
     let mut buf = [0u8; 128];
-    let reply = receive(fd_udp, &mut buf).expect("udp socket must still receive");
+    let reply = socket_udp
+        .receive(&mut buf)
+        .expect("udp socket must still receive");
     assert_eq!(reply.data, PAYLOAD, "udp payload mismatch");
 
-    let reply = receive(fd_packet, &mut buf).expect("packet socket must receive a copy");
+    let reply = socket_packet
+        .receive(&mut buf)
+        .expect("packet socket must receive a copy");
     let frame = reply.data;
     assert_eq!(
         reply.src,
@@ -202,29 +211,28 @@ fn test_fan_out_with_kernel() {
         PAYLOAD,
         "frame must carry the UDP payload"
     );
-
-    close(fd_packet).expect("close");
-    close(fd_udp).expect("close");
 }
 
 /// A socket bound to any interface needs one at send time, and reports where frames arrived.
 fn test_unbound_interface() {
     let lo = loopback_id();
-    let fd = open_packet(None, Some(ETHERTYPE_TEST)).expect("socket open");
+    let socket = open_packet(None, Some(ETHERTYPE_TEST)).expect("socket open");
 
     let mut out = [0u8; 64];
     let len = frame(&mut out, TEST_SRC_MAC, ETHERTYPE_TEST, PAYLOAD);
 
     assert_eq!(
-        send(fd, &out[..len], SockAddr::any_link()),
+        socket.send(&out[..len], SockAddr::any_link()),
         Err(SysError::InvalidArgument),
         "send with no interface anywhere must fail"
     );
 
-    send(fd, &out[..len], SockAddr::link(Some(lo), None)).expect("send on explicit interface");
+    socket
+        .send(&out[..len], SockAddr::link(Some(lo), None))
+        .expect("send on explicit interface");
 
     let mut buf = [0u8; 64];
-    let reply = receive(fd, &mut buf).expect("receive");
+    let reply = socket.receive(&mut buf).expect("receive");
     assert_eq!(reply.data, &out[..len], "frame mismatch");
     assert_eq!(
         reply.src,
@@ -235,111 +243,103 @@ fn test_unbound_interface() {
         },
         "an any-interface socket must report the receiving interface"
     );
-
-    close(fd).expect("close");
 }
 
 /// Bad bind addresses and bad send destinations are rejected.
 fn test_reject_invalid_addresses() {
     assert_eq!(
-        open_packet(Some(InterfaceId(0xfffe)), None),
-        Err(SysError::NoDevice),
+        open_packet(Some(InterfaceId(0xfffe)), None).err(),
+        Some(SysError::NoDevice),
         "bind to a missing interface must fail"
     );
     assert_eq!(
-        socket(SocketType::Packet, SockAddr::any_inet()),
-        Err(SysError::InvalidArgument),
+        Socket::new(SocketType::Packet, SockAddr::any_inet()).err(),
+        Some(SysError::InvalidArgument),
         "packet socket must reject an inet bind address"
     );
     assert_eq!(
-        socket(SocketType::Udp, SockAddr::any_link()),
-        Err(SysError::InvalidArgument),
+        Socket::new(SocketType::Udp, SockAddr::any_link()).err(),
+        Some(SysError::InvalidArgument),
         "udp socket must reject a link bind address"
     );
 
     let lo = loopback_id();
-    let fd = open_packet(Some(lo), Some(ETHERTYPE_TEST)).expect("socket open");
+    let socket = open_packet(Some(lo), Some(ETHERTYPE_TEST)).expect("socket open");
 
     let mut out = [0u8; 64];
     let len = frame(&mut out, TEST_SRC_MAC, ETHERTYPE_TEST, PAYLOAD);
     assert_eq!(
-        send(fd, &out[..len], SockAddr::inet(Ipv4Addr::LOOPBACK, 0)),
+        socket.send(&out[..len], SockAddr::inet(Ipv4Addr::LOOPBACK, 0)),
         Err(SysError::InvalidArgument),
         "send with an inet destination must fail"
     );
     assert_eq!(
-        send(
-            fd,
-            &out[..len],
-            SockAddr::link(Some(InterfaceId(0xfffe)), None)
-        ),
+        socket.send(&out[..len], SockAddr::link(Some(InterfaceId(0xfffe)), None)),
         Err(SysError::NoDevice),
         "send on a missing interface must fail"
     );
 
     assert_eq!(
-        ioctl(fd, Ioctl::SOCKET_GET_PORT, 0),
+        ioctl(socket.as_fd(), Ioctl::SOCKET_GET_PORT, 0),
         Err(SysError::InvalidArgument),
         "packet sockets have no port"
     );
-
-    close(fd).expect("close");
 }
 
 /// Frames must hold an Ethernet header and fit in a standard frame; both bounds are inclusive.
 fn test_frame_size_limits() {
     let lo = loopback_id();
-    let fd = open_packet(Some(lo), Some(ETHERTYPE_TEST)).expect("socket open");
+    let socket = open_packet(Some(lo), Some(ETHERTYPE_TEST)).expect("socket open");
     let dest = SockAddr::link(None, None);
 
     let mut out = [0u8; ETH_MAX_FRAME + 1];
     frame(&mut out, TEST_SRC_MAC, ETHERTYPE_TEST, &[]);
 
     assert_eq!(
-        send(fd, &out[..ETH_HEADER_SIZE - 1], dest),
+        socket.send(&out[..ETH_HEADER_SIZE - 1], dest),
         Err(SysError::InvalidArgument),
         "frame shorter than the Ethernet header must be rejected"
     );
     assert_eq!(
-        send(fd, &out[..ETH_MAX_FRAME + 1], dest),
+        socket.send(&out[..ETH_MAX_FRAME + 1], dest),
         Err(SysError::MessageTooLarge),
         "frame longer than 1514 bytes must be rejected"
     );
 
     let mut buf = [0u8; ETH_MAX_FRAME + 1];
 
-    send(fd, &out[..ETH_HEADER_SIZE], dest).expect("header-only frame must be accepted");
-    let reply = receive(fd, &mut buf).expect("receive header-only frame");
+    socket
+        .send(&out[..ETH_HEADER_SIZE], dest)
+        .expect("header-only frame must be accepted");
+    let reply = socket.receive(&mut buf).expect("receive header-only frame");
     assert_eq!(
         reply.len(),
         ETH_HEADER_SIZE,
         "header-only frame length mismatch"
     );
 
-    send(fd, &out[..ETH_MAX_FRAME], dest).expect("1514-byte frame must be accepted");
-    let reply = receive(fd, &mut buf).expect("receive full-size frame");
+    socket
+        .send(&out[..ETH_MAX_FRAME], dest)
+        .expect("1514-byte frame must be accepted");
+    let reply = socket.receive(&mut buf).expect("receive full-size frame");
     assert_eq!(
         reply.len(),
         ETH_MAX_FRAME,
         "full-size frame length mismatch"
     );
-
-    close(fd).expect("close");
 }
 
 /// The receive timeout applies to packet sockets.
 fn test_receive_timeout() {
     let lo = loopback_id();
-    let fd = open_packet(Some(lo), Some(ETHERTYPE_TEST)).expect("socket open");
+    let socket = open_packet(Some(lo), Some(ETHERTYPE_TEST)).expect("socket open");
 
     let start = uptime();
-    assert_nothing_received(fd, "receive with nothing sent must time out");
+    assert_nothing_received(&socket, "receive with nothing sent must time out");
     assert!(
         uptime() - start >= TIMEOUT,
         "receive must not time out before the deadline"
     );
-
-    close(fd).expect("close");
 }
 
 #[unsafe(no_mangle)]

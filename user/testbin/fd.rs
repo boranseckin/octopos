@@ -3,36 +3,36 @@
 
 use user::prelude::*;
 
-use user::fs::{open, unlink};
-use user::io::{close, dup, pipe, read, write};
+use user::fs::unlink;
+use user::io::pipe;
 use user::process::{fork, wait};
 
 const O_CREATE_RW: usize = OpenFlag::CREATE | OpenFlag::READ_WRITE | OpenFlag::TRUNCATE;
 
-/// dup creates a second fd that shares the same underlying file description.
-/// Reads through either fd advance the shared offset, so consecutive reads from
-/// the two fds produce non-overlapping slices of the file.
+/// try_clone (dup) creates a second fd that shares the same underlying file description.
+/// Reads through either copy advance the shared offset, so consecutive reads from
+/// the two copies produce non-overlapping slices of the file.
 fn test_dup_shared_offset() {
-    let fd = open("/fd_dup_off", O_CREATE_RW).expect("create");
-    write(fd, b"abcdef").expect("write");
-    close(fd).expect("close");
+    let mut file = File::open_with("/fd_dup_off", O_CREATE_RW).expect("create");
+    file.write(b"abcdef").expect("write");
+    file.close().expect("close");
 
-    let fd = open("/fd_dup_off", OpenFlag::READ_ONLY).expect("open");
-    let fd2 = dup(fd).expect("dup");
+    let mut file = File::open("/fd_dup_off").expect("open");
+    let mut clone = file.try_clone().expect("dup");
 
-    // Read first half through fd.
+    // Read first half through the original.
     let mut buf = [0; 3];
-    let n = read(fd, &mut buf).expect("read fd");
+    let n = file.read(&mut buf).expect("read original");
     assert_eq!(n, 3, "first read byte count");
     assert_eq!(&buf, b"abc", "first read data");
 
-    // fd2 shares the offset, so it picks up from where fd left off.
-    let n = read(fd2, &mut buf).expect("read fd2");
+    // The clone shares the offset, so it picks up from where the original left off.
+    let n = clone.read(&mut buf).expect("read clone");
     assert_eq!(n, 3, "second read byte count");
     assert_eq!(&buf, b"def", "second read data");
 
-    close(fd).expect("close fd");
-    close(fd2).expect("close fd2");
+    file.close().expect("close original");
+    clone.close().expect("close clone");
     unlink("/fd_dup_off").expect("unlink");
 }
 
@@ -65,22 +65,22 @@ fn test_dup_pipe_write_end() {
 /// A forked child inherits the parent's open file descriptors and can read
 /// from them without reopening.
 fn test_fd_inheritance_across_fork() {
-    let fd = open("/fd_inherit", O_CREATE_RW).expect("create");
-    write(fd, b"inherited").expect("write");
-    close(fd).expect("close");
+    let mut file = File::open_with("/fd_inherit", O_CREATE_RW).expect("create");
+    file.write(b"inherited").expect("write");
+    file.close().expect("close");
 
-    let fd = open("/fd_inherit", OpenFlag::READ_ONLY).expect("open");
+    let mut file = File::open("/fd_inherit").expect("open");
 
     if fork().expect("fork") == 0 {
         // Child: read from the inherited fd without any open() call.
         let mut buf = [0; 9];
-        let n = read(fd, &mut buf).expect("child read");
+        let n = file.read(&mut buf).expect("child read");
         let ok = n == 9 && &buf == b"inherited";
-        close(fd).expect("child close");
+        file.close().expect("child close");
         exit(if ok { 0 } else { 1 });
     }
 
-    close(fd).expect("parent close");
+    file.close().expect("parent close");
 
     let mut code = 0;
     wait(&mut code).expect("wait");
@@ -94,29 +94,29 @@ fn test_fd_inheritance_across_fork() {
 /// forward, so the child picks up from exactly that position rather than from
 /// the start of the file.
 fn test_fork_inherited_offset() {
-    let fd = open("/fd_shared_off", O_CREATE_RW).expect("create");
-    write(fd, b"ABCDEF").expect("write");
-    close(fd).expect("close");
+    let mut file = File::open_with("/fd_shared_off", O_CREATE_RW).expect("create");
+    file.write(b"ABCDEF").expect("write");
+    file.close().expect("close");
 
-    let fd = open("/fd_shared_off", OpenFlag::READ_ONLY).expect("open");
+    let mut file = File::open("/fd_shared_off").expect("open");
 
     // Advance offset to 3 in the parent before forking.
     let mut buf = [0; 3];
-    let n = read(fd, &mut buf).expect("parent pre-fork read");
+    let n = file.read(&mut buf).expect("parent pre-fork read");
     assert_eq!(n, 3);
     assert_eq!(&buf, b"ABC", "parent pre-fork data");
 
     if fork().expect("fork") == 0 {
         // The child inherits offset=3, so it should read the second half.
         let mut buf = [0; 3];
-        let n = read(fd, &mut buf).expect("child read");
+        let n = file.read(&mut buf).expect("child read");
         let ok = n == 3 && &buf == b"DEF";
-        close(fd).expect("child close");
+        file.close().expect("child close");
         exit(if ok { 0 } else { 1 });
     }
 
     // Parent closes its copy and waits; the child still has a reference.
-    close(fd).expect("parent close");
+    file.close().expect("parent close");
 
     let mut code = 0;
     wait(&mut code).expect("wait");
@@ -126,23 +126,24 @@ fn test_fork_inherited_offset() {
 }
 
 /// Opening files past the per-process limit (NOFILE=16) must return an error.
+/// Dropping the files must free every slot again.
 fn test_nofile_limit() {
     const NOFILE: usize = 16;
 
     // Create a scratch file to open repeatedly.
-    let fd = open("/fd_limit", O_CREATE_RW).expect("create scratch");
-    close(fd).expect("close scratch");
+    File::open_with("/fd_limit", O_CREATE_RW)
+        .expect("create scratch")
+        .close()
+        .expect("close scratch");
 
-    // Open until we hit the limit, collecting every fd for cleanup.
-    let mut fds = [Fd::STDIN; NOFILE]; // pre-fill with a placeholder
-    let mut opened = 0;
+    // Open until we hit the limit, keeping every file open.
+    let mut files = Vec::new();
 
     loop {
-        match open("/fd_limit", OpenFlag::READ_ONLY) {
-            Ok(fd) => {
-                assert!(opened < NOFILE, "opened more fds than NOFILE");
-                fds[opened] = fd;
-                opened += 1;
+        match File::open("/fd_limit") {
+            Ok(file) => {
+                assert!(files.len() < NOFILE, "opened more fds than NOFILE");
+                files.push(file);
             }
             Err(e) => {
                 assert_eq!(
@@ -158,15 +159,15 @@ fn test_nofile_limit() {
 
     // 3 fds (stdin/stdout/stderr) are pre-occupied, so we expect to have
     // opened exactly NOFILE - 3 files before hitting the limit.
-    assert_eq!(opened, NOFILE - 3, "must opened NOFILE-3 files");
+    assert_eq!(files.len(), NOFILE - 3, "must have opened NOFILE-3 files");
 
-    // After closing all opened fds, opening one more must succeed again.
-    for fd in fds.iter().take(opened) {
-        close(*fd).expect("cleanup close");
-    }
+    // Dropping the files closes them, so opening one more must succeed again.
+    drop(files);
 
-    let fd = open("/fd_limit", OpenFlag::READ_ONLY).expect("open after cleanup must succeed");
-    close(fd).expect("close after cleanup");
+    File::open("/fd_limit")
+        .expect("open after drop must succeed")
+        .close()
+        .expect("close after drop");
 
     unlink("/fd_limit").expect("unlink scratch");
 }
