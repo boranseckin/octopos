@@ -3,7 +3,7 @@
 
 use user::prelude::*;
 
-use user::io::{Ioctl, close, ioctl};
+use user::io::{Ioctl, NOFILE, close, ioctl};
 use user::net::{
     InterfaceId, RouteEntry, RouteKind, RouteOwner, Socket, SocketType, interface_iter, loopback,
     route_add, route_remove,
@@ -932,6 +932,37 @@ fn test_zero_checksum_sent_as_ones() {
     assert_eq!(reply.data, &payload, "payload");
 }
 
+/// Opening and dropping more sockets than the fd table holds only works if every drop closes.
+fn test_socket_drop_in_loop() {
+    (0..2 * NOFILE).for_each(|i| {
+        Socket::new(SocketType::Udp, SockAddr::any_inet())
+            .unwrap_or_else(|e| panic!("socket {i}: {e:?}"));
+    });
+}
+
+/// Binds `port` twice. The second bind fails and `?` returns early, while the first socket is
+/// still in scope.
+fn bind_twice(port: u16) -> Result<(), SysError> {
+    let addr = SockAddr::any_inet_with_port(port);
+    let _first = Socket::new(SocketType::Udp, addr)?;
+    let _second = Socket::new(SocketType::Udp, addr)?;
+    Ok(())
+}
+
+/// An early return through `?` still drops the sockets in scope and frees their ports. Callers
+/// like `dns::query_with` rely on this instead of closing on every path.
+fn test_socket_drop_on_early_return() {
+    const PORT: u16 = 26211;
+
+    assert_eq!(
+        bind_twice(PORT),
+        Err(SysError::AddressInUse),
+        "second bind must fail"
+    );
+    Socket::new(SocketType::Udp, SockAddr::any_inet_with_port(PORT))
+        .expect("the early return must have freed the port");
+}
+
 #[unsafe(no_mangle)]
 fn main(_args: Args) {
     test_socket_open_close();
@@ -961,6 +992,8 @@ fn main(_args: Args) {
     test_bind_interface_zero_is_any();
     test_bound_send_uses_interface();
     test_rejects_nonzero_padding();
+    test_socket_drop_in_loop();
+    test_socket_drop_on_early_return();
     test_checksum_verified();
     test_no_port_unreachable_for_bad_checksum();
     test_zero_checksum_sent_as_ones();
