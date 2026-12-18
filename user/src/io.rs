@@ -4,7 +4,7 @@ use crate::fs::File;
 use crate::syscall::{check, check_unit, raw};
 
 pub use crate::line::LineEditor;
-pub use kernel::abi::{CONSOLE, Ioctl, Whence};
+pub use kernel::abi::{CONSOLE, Ioctl, NOFILE, Whence};
 
 /// A file descriptor returned by or passed to syscalls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
