@@ -1,5 +1,5 @@
 use crate::file::Ioctl;
-use crate::proc::{self, Channel, PROC_TABLE, Pid};
+use crate::proc::{self, Channel, Pid, PROC_TABLE};
 use crate::spinlock::SpinLock;
 use crate::syscall::{Result, SysError};
 use crate::uart;
@@ -252,8 +252,7 @@ impl Console {
                 if arg == 0 {
                     console.foreground_pid = None;
                 } else {
-                    // # Safety: we trust the caller to pass a valid PID
-                    console.foreground_pid = Some(unsafe { Pid::from_usize(arg) });
+                    console.foreground_pid = Some(Pid::from_raw(arg).ok_or(SysError::NoProcess)?);
                 }
 
                 Ok(0)

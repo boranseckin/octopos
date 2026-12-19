@@ -108,10 +108,9 @@ pub fn sys_sleep(args: &SyscallArgs) -> Result<usize> {
 }
 
 pub fn sys_kill(args: &SyscallArgs) -> Result<usize> {
-    let pid = args.get_int(0);
+    let pid = args.get_raw(0);
 
-    // Safety: kernel will return an error if the process does not exist.
-    if !proc::kill(unsafe { Pid::from_usize(pid as usize) }) {
+    if !proc::kill(Pid::from_raw(pid).ok_or(SysError::NoProcess)?) {
         err!(SysError::NoProcess)
     }
 

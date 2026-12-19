@@ -13,7 +13,7 @@ use crate::fs::{self, Inode, Path};
 use crate::log::Operation;
 use crate::memlayout::{TRAMPOLINE, TRAPFRAME};
 use crate::param::{MAX_PROC_NAME, NCPU, NKSTACK_PAGES, NOFILE, NPROC, ROOTDEV};
-use crate::riscv::{PGSIZE, PTE_R, PTE_W, PTE_X, interrupts, registers::tp};
+use crate::riscv::{interrupts, registers::tp, PGSIZE, PTE_R, PTE_W, PTE_X};
 use crate::spinlock::{SpinLock, SpinLockGuard};
 use crate::stack::{BootStack, KernelStack};
 use crate::swtch::swtch;
@@ -21,7 +21,7 @@ use crate::sync::OnceLock;
 use crate::syscall::SysError;
 use crate::trampoline::trampoline;
 use crate::trap::usertrapret;
-use crate::vm::{self, Kvm, PA, Page, Uvm, VA, VmError};
+use crate::vm::{self, Kvm, Page, Uvm, VmError, PA, VA};
 
 pub static CPU_TABLE: CpuTable = CpuTable::new();
 pub static PROC_TABLE: ProcTable = ProcTable::new();
@@ -289,24 +289,26 @@ pub struct TrapFrame {
     /* 280 */ pub t6: usize,
 }
 
+/// Next pid `alloc()` will give.
+/// Pids start at 1 and are never reused.
+static NEXT_PID: AtomicUsize = AtomicUsize::new(1);
+
 /// Wrapper around usize to represent process IDs.
-/// It must be created using `Pid::alloc()` to ensure uniqueness.
+/// `0` marks an unused slot.
+/// Constructed by `alloc` or `from_raw` only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Pid(usize);
 
 impl Pid {
     /// Allocates a new PID by incrementing a global counter.
     pub fn alloc() -> Self {
-        static PID_COUNT: AtomicUsize = AtomicUsize::new(1);
-        Pid(PID_COUNT.fetch_add(1, Ordering::Relaxed))
+        Pid(NEXT_PID.fetch_add(1, Ordering::Relaxed))
     }
 
-    /// Creates a PID from a usize.
-    ///
-    /// # Safety
-    /// The caller must ensure the `Pid` has been already allocated via `Pid::alloc()`.
-    pub unsafe fn from_usize(value: usize) -> Self {
-        Pid(value)
+    /// Returns the `Pid` for `raw` if it was previously allocated.
+    /// This does not guarantee the process is alive.
+    pub fn from_raw(raw: usize) -> Option<Self> {
+        ((1..NEXT_PID.load(Ordering::Relaxed)).contains(&raw)).then_some(Self(raw))
     }
 }
 
