@@ -31,7 +31,9 @@ fn ls(path: &str) {
         InodeType::DIRECTORY => {
             let mut buf = [0u8; size_of::<Directory>()];
             while file.read(&mut buf) == Ok(buf.len()) {
-                let dir: &Directory = unsafe { &*(buf.as_ptr() as *const Directory) };
+                // SAFETY: buf holds size_of::<Directory>() bytes, and any bytes form a valid
+                // Directory since Directory is repr(C) and only has integer fields.
+                let dir = unsafe { ptr::read_unaligned(buf.as_ptr().cast::<Directory>()) };
 
                 if dir.inum == 0 {
                     continue; // empty slot
