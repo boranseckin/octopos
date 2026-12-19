@@ -6,7 +6,7 @@ use crate::buf::{BCACHE, Buf};
 use crate::error::Traced;
 use crate::log::{self, Operation};
 use crate::param::{NINODE, ROOTDEV};
-use crate::proc;
+use crate::proc::{self, Pod};
 use crate::sleeplock::{SleepLock, SleepLockGuard};
 use crate::spinlock::SpinLock;
 use crate::sync::OnceLock;
@@ -174,14 +174,17 @@ impl Block {
 }
 
 /// Inode types
-#[repr(u16)]
+/// This is not an enum because its value comes from disk and from user space so it has to be valid
+/// for any bit pattern.
+#[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum InodeType {
-    #[default]
-    Free = 0,
-    Directory = 1,
-    File = 2,
-    Device = 3,
+pub struct InodeType(u16);
+
+impl InodeType {
+    pub const FREE: Self = Self(0);
+    pub const DIRECTORY: Self = Self(1);
+    pub const FILE: Self = Self(2);
+    pub const DEVICE: Self = Self(3);
 }
 
 /// On-disk inode structure
@@ -189,7 +192,7 @@ pub enum InodeType {
 #[derive(Debug)]
 pub struct DiskInode {
     /// File type
-    pub r#type: InodeType,
+    pub typ: InodeType,
     /// Major device number
     pub major: u16,
     /// Minor device number
@@ -218,21 +221,29 @@ impl DiskInode {
     }
 }
 
+/// Inode metadata `fstat` uses to write to user space.
+#[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Stat {
+    pub size: u64,
     pub dev: u32,
     pub ino: u32,
-    pub r#type: InodeType,
+    pub typ: InodeType,
     pub nlink: u16,
-    pub size: u64,
+    pub _pad: [u8; 4],
 }
+
+const _: () = assert!(size_of::<Stat>() == 24);
+
+// Safety: Stat is repr(C), only has integer fields, and explicit padding.
+unsafe impl Pod for Stat {}
 
 /// Cached inode data, protected by sleeplock
 #[derive(Debug)]
 pub struct InodeInner {
     /// Indicates whether inode has been read from disk
     pub valid: bool,
-    pub r#type: InodeType,
+    pub typ: InodeType,
     pub major: u16,
     pub minor: u16,
     pub nlink: u16,
@@ -245,7 +256,7 @@ impl InodeInner {
     pub const fn new() -> Self {
         Self {
             valid: false,
-            r#type: InodeType::Free,
+            typ: InodeType::FREE,
             major: 0,
             minor: 0,
             nlink: 0,
@@ -316,15 +327,15 @@ impl Inode {
     /// Allocates an inode on device `dev`.
     /// Marks it allocated by giving it type `type`.
     /// Returns an unlocked but allocated and referenced inode or error.
-    pub fn alloc(dev: u32, r#type: InodeType) -> Result<Self> {
+    pub fn alloc(dev: u32, typ: InodeType) -> Result<Self> {
         let sb = SB.get().unwrap();
 
         for inum in 1..sb.ninodes {
             let mut buf = BCACHE.read(dev, sb.inodestart + inum / IPB);
             let dinode = unsafe { DiskInode::from_buf(&mut buf, inum) };
 
-            if dinode.r#type == InodeType::Free {
-                dinode.r#type = r#type;
+            if dinode.typ == InodeType::FREE {
+                dinode.typ = typ;
                 log::write(&buf);
                 BCACHE.release(buf);
                 return Self::get(dev, inum);
@@ -378,7 +389,7 @@ impl Inode {
         let mut buf = BCACHE.read(self.dev, sb.inodestart + (self.inum / IPB));
         let dinode = unsafe { DiskInode::from_buf(&mut buf, self.inum) };
 
-        dinode.r#type = inner.r#type;
+        dinode.typ = inner.typ;
         dinode.major = inner.major;
         dinode.minor = inner.minor;
         dinode.nlink = inner.nlink;
@@ -408,7 +419,7 @@ impl Inode {
             let mut buf = BCACHE.read(self.dev, sb.inodestart + (self.inum / IPB));
             let dinode = unsafe { DiskInode::from_buf(&mut buf, self.inum) };
 
-            inner.r#type = dinode.r#type;
+            inner.typ = dinode.typ;
             inner.major = dinode.major;
             inner.minor = dinode.minor;
             inner.nlink = dinode.nlink;
@@ -418,7 +429,7 @@ impl Inode {
             BCACHE.release(buf);
 
             inner.valid = true;
-            assert_ne!(inner.r#type, InodeType::Free, "ilock: no type");
+            assert_ne!(inner.typ, InodeType::FREE, "ilock: no type");
         }
 
         inner
@@ -449,7 +460,7 @@ impl Inode {
                 drop(meta);
 
                 self.trunc(&mut inner);
-                inner.r#type = InodeType::Free;
+                inner.typ = InodeType::FREE;
                 self.update(&inner);
                 inner.valid = false;
 
@@ -479,7 +490,7 @@ impl Inode {
             let dinode = unsafe { DiskInode::from_buf(&mut buf, inum) };
 
             let mut inode = None;
-            if dinode.r#type != InodeType::Free && dinode.nlink == 0 {
+            if dinode.typ != InodeType::FREE && dinode.nlink == 0 {
                 // this is an orphaned inode
                 println!("ireclaim: orphaned inode {}", inum);
 
@@ -580,10 +591,11 @@ impl Inode {
     pub fn stat(&self, inner: &SleepLockGuard<'_, InodeInner>) -> Stat {
         Stat {
             dev: self.dev,
-            r#type: inner.r#type,
+            typ: inner.typ,
             nlink: inner.nlink,
             size: inner.size as u64,
             ino: self.inum,
+            ..Default::default()
         }
     }
 
@@ -716,7 +728,7 @@ impl Inode {
 
     pub fn create(
         path: &Path,
-        r#type: InodeType,
+        typ: InodeType,
         major: u16,
         minor: u16,
     ) -> Result<(Self, SleepLockGuard<'static, InodeInner>)> {
@@ -739,9 +751,8 @@ impl Inode {
             let inode_inner = inode.lock();
 
             // check type matches
-            if r#type == InodeType::File
-                && (inode_inner.r#type == InodeType::File
-                    || inode_inner.r#type == InodeType::Device)
+            if typ == InodeType::FILE
+                && (inode_inner.typ == InodeType::FILE || inode_inner.typ == InodeType::DEVICE)
             {
                 return Ok((inode, inode_inner));
             }
@@ -751,7 +762,7 @@ impl Inode {
             err!(FsError::Exists);
         }
 
-        let inode = match Self::alloc(parent.dev, r#type) {
+        let inode = match Self::alloc(parent.dev, typ) {
             Ok(i) => i,
             Err(e) => {
                 parent.unlock_put(parent_inner);
@@ -768,7 +779,7 @@ impl Inode {
         let linked = (|| {
             // create `.` and `..` entries if it is a directory
             // no inode.nlink += 1 for `.` to avoid cyclic ref count
-            if r#type == InodeType::Directory {
+            if typ == InodeType::DIRECTORY {
                 Directory::link(&inode, &mut inode_inner, ".", inode.inum as u16)?;
                 Directory::link(&inode, &mut inode_inner, "..", parent.inum as u16)?;
             }
@@ -786,7 +797,7 @@ impl Inode {
             err!(e);
         }
 
-        if r#type == InodeType::Directory {
+        if typ == InodeType::DIRECTORY {
             // success is now guarenteed
             parent_inner.nlink += 1;
             parent.update(&parent_inner);
@@ -865,7 +876,7 @@ impl Directory {
         inner: &mut SleepLockGuard<'_, InodeInner>,
         name: &str,
     ) -> Result<Option<(u32, Inode)>> {
-        assert_eq!(inner.r#type, InodeType::Directory, "dirlookup not DIR");
+        assert_eq!(inner.typ, InodeType::DIRECTORY, "dirlookup not DIR");
 
         for offset in (0..inner.size).step_by(Self::SIZE) {
             let dir = Self::from_inode(inode, inner, offset)?;
@@ -977,7 +988,7 @@ impl<'a> Path<'a> {
         while let Some((component, rest)) = path.next_component() {
             let mut inner = inode.lock();
 
-            if inner.r#type != InodeType::Directory {
+            if inner.typ != InodeType::DIRECTORY {
                 inode.unlock_put(inner);
                 err!(FsError::Resolve);
             }

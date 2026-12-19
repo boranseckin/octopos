@@ -43,7 +43,7 @@ fn test_stat() {
     file.write(b"hello").expect("write");
 
     let stat = file.stat().expect("fstat");
-    assert_eq!(stat.r#type, InodeType::File, "stat type");
+    assert_eq!(stat.typ, InodeType::FILE, "stat type");
     assert_eq!(stat.size, 5, "stat size");
     assert_eq!(stat.nlink, 1, "stat nlink");
 
@@ -105,7 +105,7 @@ fn test_mkdir() {
 
     let dir = File::open("/fs_dir").expect("open dir");
     let stat = dir.stat().expect("fstat dir");
-    assert_eq!(stat.r#type, InodeType::Directory, "dir type");
+    assert_eq!(stat.typ, InodeType::DIRECTORY, "dir type");
     dir.close().expect("close dir");
 
     let mut file = File::open_with("/fs_dir/inner", O_CREATE_RW).expect("create file inside dir");

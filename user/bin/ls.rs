@@ -1,16 +1,18 @@
 #![no_std]
 #![no_main]
 
+use core::ptr;
+
 use user::prelude::*;
 
 use user::fs::{Directory, InodeType, MAXPATH};
 
 fn type_char(t: InodeType) -> char {
     match t {
-        InodeType::File => 'f',
-        InodeType::Directory => 'd',
-        InodeType::Device => 'D',
-        InodeType::Free => '?',
+        InodeType::FILE => 'f',
+        InodeType::DIRECTORY => 'd',
+        InodeType::DEVICE => 'D',
+        _ => '?',
     }
 }
 
@@ -25,9 +27,8 @@ fn ls(path: &str) {
         return;
     };
 
-    match stat.r#type {
-        InodeType::Free => {}
-        InodeType::Directory => {
+    match stat.typ {
+        InodeType::DIRECTORY => {
             let mut buf = [0u8; size_of::<Directory>()];
             while file.read(&mut buf) == Ok(buf.len()) {
                 let dir: &Directory = unsafe { &*(buf.as_ptr() as *const Directory) };
@@ -63,22 +64,27 @@ fn ls(path: &str) {
 
                 println!(
                     "{} {:>4} {:>8} {}",
-                    type_char(file_stat.r#type),
+                    type_char(file_stat.typ),
                     file_stat.ino,
                     file_stat.size,
                     file_name,
                 );
             }
         }
-        InodeType::File | InodeType::Device => {
+
+        InodeType::FILE | InodeType::DEVICE => {
             println!(
                 "{} {:>4} {:>8} {}",
-                type_char(stat.r#type),
+                type_char(stat.typ),
                 stat.ino,
                 stat.size,
                 path
             );
         }
+
+        InodeType::FREE => {}
+
+        _ => eprintln!("unknown inode type"),
     }
 }
 

@@ -3,7 +3,7 @@ use core::slice;
 use alloc::sync::Arc;
 
 use crate::console::Console;
-use crate::fs::{self, BSIZE, FsError, Inode, Stat};
+use crate::fs::{self, BSIZE, FsError, Inode};
 use crate::log::Operation;
 use crate::net::socket::{SockAddr, Socket};
 use crate::param::{MAXOPBLOCKS, NDEV, NFILE};
@@ -152,10 +152,7 @@ impl File {
                 let stat = inode.stat(&inode_inner);
                 inode.unlock(inode_inner);
 
-                let src = unsafe {
-                    slice::from_raw_parts(&stat as *const _ as *const u8, size_of::<Stat>())
-                };
-                proc::copy_to_user(src, addr)?;
+                proc::copy_struct_to_user(&stat, addr)?;
 
                 Ok(())
             }

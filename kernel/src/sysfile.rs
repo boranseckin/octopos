@@ -83,7 +83,7 @@ pub fn sys_link(args: &SyscallArgs) -> Result<usize> {
     let mut old_inner = old_inode.lock();
 
     // make sure it is not a directory
-    if old_inner.r#type == InodeType::Directory {
+    if old_inner.typ == InodeType::DIRECTORY {
         old_inode.unlock_put(old_inner);
         err!(SysError::NotPermitted);
     }
@@ -162,8 +162,7 @@ pub fn sys_unlink(args: &SyscallArgs) -> Result<usize> {
     assert!(inode_inner.nlink >= 1, "unlink nlink < 1");
 
     // if the inode is a directory and it is not empty, cannot unlink
-    if inode_inner.r#type == InodeType::Directory && !Directory::is_empty(&inode, &mut inode_inner)
-    {
+    if inode_inner.typ == InodeType::DIRECTORY && !Directory::is_empty(&inode, &mut inode_inner) {
         inode.unlock_put(inode_inner);
         parent.unlock_put(parent_inner);
         err!(SysError::NotEmpty);
@@ -182,7 +181,7 @@ pub fn sys_unlink(args: &SyscallArgs) -> Result<usize> {
     }
 
     // if it is a directory, decrement parent's link count
-    if inode_inner.r#type == InodeType::Directory {
+    if inode_inner.typ == InodeType::DIRECTORY {
         parent_inner.nlink -= 1;
         parent.update(&parent_inner);
     }
@@ -207,20 +206,20 @@ pub fn sys_open(args: &SyscallArgs) -> Result<usize> {
 
     // either create a new file or find the file from the path
     if (o_mode & OpenFlag::CREATE) != 0 {
-        (inode, inode_inner) = Inode::create(&path, InodeType::File, 0, 0)?;
+        (inode, inode_inner) = Inode::create(&path, InodeType::FILE, 0, 0)?;
     } else {
         inode = path.resolve()?;
         inode_inner = inode.lock();
 
         // if it is a directory, cannot open with write mode
-        if inode_inner.r#type == InodeType::Directory && o_mode != OpenFlag::READ_ONLY {
+        if inode_inner.typ == InodeType::DIRECTORY && o_mode != OpenFlag::READ_ONLY {
             inode.unlock_put(inode_inner);
             err!(SysError::IsDirectory);
         }
     }
 
     // cannot open device out of range
-    if inode_inner.r#type == InodeType::Device && inode_inner.major >= NDEV as u16 {
+    if inode_inner.typ == InodeType::DEVICE && inode_inner.major >= NDEV as u16 {
         inode.unlock_put(inode_inner);
         err!(SysError::NoEntry);
     }
@@ -244,7 +243,7 @@ pub fn sys_open(args: &SyscallArgs) -> Result<usize> {
 
     let mut file_inner = FILE_TABLE.inner[file.id].lock();
 
-    if inode_inner.r#type == InodeType::Device {
+    if inode_inner.typ == InodeType::DEVICE {
         file_inner.r#type = FileType::Device {
             inode: inode.clone(),
             major: inode_inner.major,
@@ -261,7 +260,7 @@ pub fn sys_open(args: &SyscallArgs) -> Result<usize> {
         (o_mode & OpenFlag::WRITE_ONLY) != 0 || (o_mode & OpenFlag::READ_WRITE != 0);
     file_inner.append = (o_mode & OpenFlag::APPEND) != 0;
 
-    if (o_mode & OpenFlag::TRUNCATE) != 0 && inode_inner.r#type == InodeType::File {
+    if (o_mode & OpenFlag::TRUNCATE) != 0 && inode_inner.typ == InodeType::FILE {
         inode.trunc(&mut inode_inner);
     }
 
@@ -275,7 +274,7 @@ pub fn sys_mkdir(args: &SyscallArgs) -> Result<usize> {
 
     let path = args.fetch_string(args.get_addr(0), MAXPATH)?;
 
-    let (inode, inode_inner) = Inode::create(&Path::new(&path), InodeType::Directory, 0, 0)?;
+    let (inode, inode_inner) = Inode::create(&Path::new(&path), InodeType::DIRECTORY, 0, 0)?;
 
     inode.unlock_put(inode_inner);
 
@@ -289,7 +288,7 @@ pub fn sys_mknod(args: &SyscallArgs) -> Result<usize> {
     let minor = args.get_int(2) as u16;
     let path = args.fetch_string(args.get_addr(0), MAXPATH)?;
 
-    let (inode, inner) = Inode::create(&Path::new(&path), InodeType::Device, major, minor)?;
+    let (inode, inner) = Inode::create(&Path::new(&path), InodeType::DEVICE, major, minor)?;
 
     inode.unlock_put(inner);
 
@@ -313,7 +312,7 @@ pub fn sys_chdir(args: &SyscallArgs) -> Result<usize> {
     let inode = Path::new(&path).resolve()?;
     let inner = inode.lock();
 
-    if inner.r#type != InodeType::Directory {
+    if inner.typ != InodeType::DIRECTORY {
         inode.unlock_put(inner);
         err!(SysError::NotDirectory);
     }
