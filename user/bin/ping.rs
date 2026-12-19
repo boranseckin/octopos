@@ -46,7 +46,6 @@ fn parse_echo_reply(msg: &[u8]) -> Option<(u16, u64)> {
     Some((seq, sent))
 }
 
-#[unsafe(no_mangle)]
 fn main(args: Args) {
     let Some(host) = args.get_str(1) else {
         exit_with_msg(USAGE);
@@ -112,3 +111,5 @@ fn main(args: Args) {
         }
     }
 }
+
+user::entry!(main);

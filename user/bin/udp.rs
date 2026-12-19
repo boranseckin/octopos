@@ -9,7 +9,6 @@ use user::net::{Socket, SocketType};
 const USAGE: &str = "usage: udp listen <port>
        udp send <address> <port> [message]";
 
-#[unsafe(no_mangle)]
 fn main(args: Args) {
     if args.len() < 2 {
         exit_with_msg(USAGE);
@@ -85,3 +84,5 @@ fn main(args: Args) {
         _ => exit_with_msg(USAGE),
     }
 }
+
+user::entry!(main);

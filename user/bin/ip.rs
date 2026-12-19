@@ -18,7 +18,6 @@ const USAGE: &str = "usage: ip addr
 
 const DEFAULT_METRIC: u32 = 100;
 
-#[unsafe(no_mangle)]
 fn main(args: Args) {
     let mut rest = args.iter_as_str().skip(3);
 
@@ -32,6 +31,8 @@ fn main(args: Args) {
         _ => exit_with_msg(USAGE),
     }
 }
+
+user::entry!(main);
 
 fn resolve_dev(dev: &str) -> Interface {
     match resolve_interface(dev) {

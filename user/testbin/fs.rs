@@ -488,7 +488,6 @@ fn test_seek_invalid_args() {
     );
 }
 
-#[unsafe(no_mangle)]
 fn main(_args: Args) {
     test_create_write_read();
     test_open_nonexistent();
@@ -512,3 +511,5 @@ fn main(_args: Args) {
     test_seek_unseekable();
     test_seek_invalid_args();
 }
+
+user::entry!(main);

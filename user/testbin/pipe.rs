@@ -125,7 +125,6 @@ fn test_large_payload() {
     read_file.close().expect("close read end");
 }
 
-#[unsafe(no_mangle)]
 fn main(_args: Args) {
     test_basic_read_write();
     test_read_blocks_until_write();
@@ -133,3 +132,5 @@ fn main(_args: Args) {
     test_parent_writes_child_reads();
     test_large_payload();
 }
+
+user::entry!(main);

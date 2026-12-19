@@ -5,7 +5,6 @@ use user::prelude::*;
 
 use user::fs::mkdir;
 
-#[unsafe(no_mangle)]
 fn main(args: Args) {
     if args.len() < 2 {
         exit_with_msg("usage: mkdir directory...");
@@ -18,3 +17,5 @@ fn main(args: Args) {
         }
     }
 }
+
+user::entry!(main);

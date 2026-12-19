@@ -5,7 +5,6 @@ use user::prelude::*;
 
 use user::process::poweroff;
 
-#[unsafe(no_mangle)]
 fn main(args: Args) {
     let code = args
         .get_str(1)
@@ -14,3 +13,5 @@ fn main(args: Args) {
 
     poweroff(code);
 }
+
+user::entry!(main);

@@ -21,24 +21,40 @@ use crate::process::exit;
 
 unsafe extern "Rust" {
     /// The main function of a user program.
-    /// Linker matches this symbol by name.
-    fn main(args: Args);
+    /// Linker matches this symbol with symbol entry! creates.
+    fn __user_main(args: Args);
+}
+
+/// Each binary must invoke it exactly once with its `main`.
+/// It checks the signature of given main function and exports it correctly for `_start` to consume.
+#[macro_export]
+macro_rules! entry {
+    ($main:path) => {
+        #[unsafe(no_mangle)]
+        fn __user_main(args: $crate::env::Args) {
+            // this annotation makes the compiler check that $main has the correct signature
+            let main: fn($crate::env::Args) = $main;
+            main(args)
+        }
+    };
 }
 
 /// The entry point of every user program.
 /// `exec` jumps here with `argc` in `a0` and `argv` in `a1` as if called from C.
 ///
 /// Whichever ELF binary is currently loaded in the memory, this function will jump to its `main()`
-/// function. Before the jump happens, the command-line arguments are extracted from the stack and
-/// passed to `main()`. After `main()` returns, the process exits with a status code of 0.
+/// function. Before the jump happens, the command-line arguments are extracted from the registers
+/// and passed to `main()`. After `main()` returns, the process exits with a status code of 0.
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".text.entry")]
 extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
-    unsafe {
-        let args = Args::new(argc, argv);
-        main(args);
-        exit(0);
-    }
+    // SAFETY: exec sets up the argc & argv correctly.
+    let args = unsafe { Args::new(argc, argv) };
+
+    // SAFETY: entry! defines this symbol with correct signature.
+    unsafe { __user_main(args) };
+
+    exit(0);
 }
 
 #[panic_handler]

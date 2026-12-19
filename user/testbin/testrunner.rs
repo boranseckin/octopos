@@ -20,7 +20,6 @@ const TESTS: &[&str] = &[
     "/_dns",
 ];
 
-#[unsafe(no_mangle)]
 fn main(_args: Args) {
     println!("running {} tests\n", TESTS.len());
 
@@ -56,3 +55,5 @@ fn main(_args: Args) {
 
     poweroff(if failed == 0 { 0 } else { 1 });
 }
+
+user::entry!(main);

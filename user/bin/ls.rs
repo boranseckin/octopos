@@ -90,7 +90,6 @@ fn ls(path: &str) {
     }
 }
 
-#[unsafe(no_mangle)]
 fn main(args: Args) {
     if args.len() < 2 {
         ls(".");
@@ -98,3 +97,5 @@ fn main(args: Args) {
         args.args_as_str().for_each(ls);
     }
 }
+
+user::entry!(main);

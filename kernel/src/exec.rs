@@ -303,7 +303,7 @@ pub fn exec(path: &Path, argv: &[&str]) -> Result<usize> {
 
     let trapframe = data.trapframe_mut();
 
-    // a0 and a1 contain arguments to user main(argc, argv)
+    // a0 and a1 contain arguments to user _start(argc, argv)
     // argc is returned via the system call return value at the end
     trapframe.a1 = sp;
 

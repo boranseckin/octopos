@@ -224,7 +224,6 @@ fn test_huge_request() {
     assert_eq!(*b, 7, "allocation failed after huge request");
 }
 
-#[unsafe(no_mangle)]
 fn main(_args: Args) {
     test_free_blocks_merge();
     test_collections();
@@ -235,3 +234,5 @@ fn main(_args: Args) {
     test_fork_isolation();
     test_huge_request();
 }
+
+user::entry!(main);

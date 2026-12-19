@@ -101,7 +101,6 @@ fn test_oom() {
     assert_eq!(code as isize, -1, "child was not killed correctly");
 }
 
-#[unsafe(no_mangle)]
 fn main(_args: Args) {
     test_grow();
     test_beyond_grow();
@@ -111,3 +110,5 @@ fn main(_args: Args) {
     test_multi_page_shrink();
     test_oom();
 }
+
+user::entry!(main);

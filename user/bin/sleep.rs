@@ -5,7 +5,6 @@ use user::prelude::*;
 
 use user::process::sleep;
 
-#[unsafe(no_mangle)]
 fn main(args: Args) {
     if args.len() != 2 {
         exit_with_msg("usage: sleep ticks");
@@ -20,3 +19,5 @@ fn main(args: Args) {
         exit(1);
     }
 }
+
+user::entry!(main);

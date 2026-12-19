@@ -55,7 +55,6 @@ fn wc(src: &mut impl Read, name: &str) {
     exit_with_msg("wc: read error");
 }
 
-#[unsafe(no_mangle)]
 fn main(args: Args) {
     if args.len() <= 1 {
         wc(&mut Stdin, "");
@@ -70,3 +69,5 @@ fn main(args: Args) {
         wc(&mut file, name);
     }
 }
+
+user::entry!(main);

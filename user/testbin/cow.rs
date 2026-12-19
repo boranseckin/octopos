@@ -102,10 +102,11 @@ fn test_cow_lazy() {
     );
 }
 
-#[unsafe(no_mangle)]
 fn main(_args: Args) {
     test_basic_cow();
     test_fork_chain();
     test_full_page();
     test_cow_lazy();
 }
+
+user::entry!(main);

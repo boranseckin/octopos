@@ -963,7 +963,6 @@ fn test_socket_drop_on_early_return() {
         .expect("the early return must have freed the port");
 }
 
-#[unsafe(no_mangle)]
 fn main(_args: Args) {
     test_socket_open_close();
     test_socket_duplicate_port();
@@ -998,3 +997,5 @@ fn main(_args: Args) {
     test_no_port_unreachable_for_bad_checksum();
     test_zero_checksum_sent_as_ones();
 }
+
+user::entry!(main);

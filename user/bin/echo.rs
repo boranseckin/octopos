@@ -3,7 +3,6 @@
 
 use user::prelude::*;
 
-#[unsafe(no_mangle)]
 fn main(args: Args) {
     for (i, arg) in args.args_as_str().enumerate() {
         if i > 0 {
@@ -13,3 +12,5 @@ fn main(args: Args) {
     }
     println!();
 }
+
+user::entry!(main);

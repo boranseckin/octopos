@@ -342,7 +342,6 @@ fn test_receive_timeout() {
     );
 }
 
-#[unsafe(no_mangle)]
 fn main(_args: Args) {
     test_open_close();
     test_round_trip();
@@ -354,3 +353,5 @@ fn main(_args: Args) {
     test_frame_size_limits();
     test_receive_timeout();
 }
+
+user::entry!(main);

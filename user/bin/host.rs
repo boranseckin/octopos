@@ -7,7 +7,6 @@ use user::dns;
 
 const USAGE: &str = "usage: host <name>";
 
-#[unsafe(no_mangle)]
 fn main(args: Args) {
     let Some(name) = args.get_str(1) else {
         exit_with_msg(USAGE);
@@ -27,3 +26,5 @@ fn main(args: Args) {
         Err(e) => exit_with_msg(format_args!("host: {name}: {e}")),
     }
 }
+
+user::entry!(main);

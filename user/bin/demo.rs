@@ -15,7 +15,6 @@ const SLEEP_TICKS: usize = TICKS_PER_SEC;
 // threads.
 const NCPU: usize = 4;
 
-#[unsafe(no_mangle)]
 fn main(_args: Args) {
     println!("PID: {}  |  Uptime: {} ticks", getpid(), uptime());
     println!();
@@ -26,6 +25,8 @@ fn main(_args: Args) {
 
     println!("done");
 }
+
+user::entry!(main);
 
 // Demonstrates that the kernel manages multiple processes simultaneously.
 //

@@ -208,7 +208,6 @@ fn test_random_huge_length() {
     random(&mut buf).expect("random after a failed call");
 }
 
-#[unsafe(no_mangle)]
 fn main(_args: Args) {
     test_getpid();
     test_wait_no_children();
@@ -221,3 +220,5 @@ fn main(_args: Args) {
     test_random_differs();
     test_random_huge_length();
 }
+
+user::entry!(main);

@@ -53,7 +53,6 @@ fn count_primes(start: usize, end: usize) -> usize {
     count
 }
 
-#[unsafe(no_mangle)]
 fn main(_args: Args) {
     println!("Range: [2, {})  |  Workers: {}", LIMIT, NCPU);
     println!();
@@ -147,3 +146,5 @@ fn main(_args: Args) {
         println!("Parallel time < 1 tick — increase LIMIT for a measurable result.");
     }
 }
+
+user::entry!(main);

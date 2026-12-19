@@ -17,7 +17,6 @@ fn cat(src: &mut impl Read) {
     }
 }
 
-#[unsafe(no_mangle)]
 fn main(args: Args) {
     if args.len() <= 1 {
         cat(&mut Stdin);
@@ -32,3 +31,5 @@ fn main(args: Args) {
         cat(&mut file);
     }
 }
+
+user::entry!(main);

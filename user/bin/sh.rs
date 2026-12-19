@@ -445,7 +445,6 @@ fn exec_cmd(cmd: &str, args: &[&str]) -> ! {
     exit(1);
 }
 
-#[unsafe(no_mangle)]
 fn main(_args: Args) {
     // ensure that three file descriptors are open
     loop {
@@ -502,3 +501,5 @@ fn main(_args: Args) {
         }
     }
 }
+
+user::entry!(main);

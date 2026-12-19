@@ -701,7 +701,6 @@ fn parse_offer(header: &BootpHeader, data: &[u8]) -> Option<Offer> {
     })
 }
 
-#[unsafe(no_mangle)]
 fn main(args: Args) {
     let dev = args.get_str(1).unwrap_or_else(|| exit_with_msg(USAGE));
     let interface = match resolve_interface(dev) {
@@ -756,3 +755,5 @@ fn main(args: Args) {
         };
     }
 }
+
+user::entry!(main);

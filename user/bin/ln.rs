@@ -5,7 +5,6 @@ use user::prelude::*;
 
 use user::fs::link;
 
-#[unsafe(no_mangle)]
 fn main(args: Args) {
     if args.len() < 2 {
         exit_with_msg("usage: ln old new");
@@ -18,3 +17,5 @@ fn main(args: Args) {
         eprintln!("ln: {} ({} -> {})", e, old, new);
     }
 }
+
+user::entry!(main);

@@ -625,7 +625,6 @@ fn test_resolve_host_not_found() {
     assert_eq!(result, Err(DnsError::NotFound));
 }
 
-#[unsafe(no_mangle)]
 fn main(_args: Args) {
     // first, before any test writes /etc/resolv
     test_boot_state();
@@ -678,3 +677,5 @@ fn main(_args: Args) {
     test_resolve_host_first();
     test_resolve_host_not_found();
 }
+
+user::entry!(main);

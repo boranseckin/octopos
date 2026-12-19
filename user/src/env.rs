@@ -23,7 +23,7 @@ impl Args {
     /// # Safety
     /// `argv` must point to `argc` pointers to null-terminated strings, followed by a null pointer,
     /// all valid for the rest of the program.
-    pub unsafe fn new(argc: usize, argv: *const *const u8) -> Self {
+    pub(crate) unsafe fn new(argc: usize, argv: *const *const u8) -> Self {
         Self { argc, argv }
     }
 

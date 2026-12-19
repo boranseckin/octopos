@@ -9,7 +9,6 @@ use user::io::{CONSOLE, close, dup};
 use user::net::interfaces;
 use user::process::{exec, fork, wait};
 
-#[unsafe(no_mangle)]
 fn main(_args: Args) {
     // The console must stay open as fd 0 for the life of init and everything it forks, so it is
     // released from `File` ownership instead of being closed on drop.
@@ -76,6 +75,8 @@ fn main(_args: Args) {
         }
     }
 }
+
+user::entry!(main);
 
 fn init_dhcpc() -> Result<(), SysError> {
     for interface in interfaces()? {

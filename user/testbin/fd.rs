@@ -264,7 +264,6 @@ fn test_drop_in_child_keeps_parent_open() {
     assert_eq!(&buf[..n], OWN_DATA, "parent's copy must stay open");
 }
 
-#[unsafe(no_mangle)]
 fn main(_args: Args) {
     test_dup_shared_offset();
     test_dup_pipe_write_end();
@@ -285,3 +284,5 @@ fn main(_args: Args) {
 
     unlink(OWN_PATH).expect("unlink");
 }
+
+user::entry!(main);

@@ -747,7 +747,6 @@ fn test_clear_and_restore() {
     );
 }
 
-#[unsafe(no_mangle)]
 fn main(_args: Args) {
     test_interface_list();
     test_route_list_kernel_routes();
@@ -764,3 +763,5 @@ fn main(_args: Args) {
     test_route_remove_prunes_dependents();
     test_clear_and_restore();
 }
+
+user::entry!(main);

@@ -263,7 +263,6 @@ fn test_no_reply_unless_unicast() {
     }
 }
 
-#[unsafe(no_mangle)]
 fn main(_args: Args) {
     test_echo_round_trip();
     test_ident_and_checksum_overwritten();
@@ -274,3 +273,5 @@ fn main(_args: Args) {
     test_receive_timeout();
     test_no_reply_unless_unicast();
 }
+
+user::entry!(main);
