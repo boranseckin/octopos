@@ -20,23 +20,22 @@ use crate::env::Args;
 use crate::process::exit;
 
 unsafe extern "Rust" {
-    /// The entry point for user programs.
-    /// This function is called by the user entry `_start()` with the command-line arguments passed in as `args`.
-    /// User binaries must define this function with the same signature and with `no_mangle` attribute.
+    /// The main function of a user program.
+    /// Linker matches this symbol by name.
     fn main(args: Args);
 }
 
-/// The entry point for user programs.
-/// This function is mapped to the `.text.entry` section, which is the entry point for user processes.
+/// The entry point of every user program.
+/// `exec` jumps here with `argc` in `a0` and `argv` in `a1` as if called from C.
 ///
-/// Whichever elf binary is currently loaded in the memory, this function will jump to that binary's `main()` function.
-/// Before the jump happens, the command-line arguments are extracted from the stack and passed to `main()`.
-/// After `main()` returns, the process exits with a status code of 0.
+/// Whichever ELF binary is currently loaded in the memory, this function will jump to its `main()`
+/// function. Before the jump happens, the command-line arguments are extracted from the stack and
+/// passed to `main()`. After `main()` returns, the process exits with a status code of 0.
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".text.entry")]
-fn _start() -> ! {
+extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
     unsafe {
-        let args = Args::from_stack();
+        let args = Args::new(argc, argv);
         main(args);
         exit(0);
     }

@@ -10,7 +10,7 @@ const STATE_W: usize = 8; // "runnable", "sleeping"
 const SIZE_W: usize = 8; // KiB; 8 digits covers ~95 GiB of lazy sbrk
 
 #[unsafe(no_mangle)]
-fn main(_args: &Args) {
+fn main(_args: Args) {
     println!(
         "{:>PID_W$} {:>PID_W$} {:<STATE_W$}  {:>SIZE_W$} {}",
         "PID", "PPID", " STATE", "SIZE(K)", "NAME"

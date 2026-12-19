@@ -1,4 +1,3 @@
-use core::arch::asm;
 use core::slice;
 
 /// Represents command-line arguments passed to the program.
@@ -19,24 +18,12 @@ pub struct ArgsStrIter {
 }
 
 impl Args {
-    /// Constructs `Args` from the stack.
+    /// Constructs a new `Args` from `argc` and `argv`.
     ///
     /// # Safety
-    /// Must be called at program start, before any other function calls.
-    #[inline(always)]
-    pub unsafe fn from_stack() -> Self {
-        let argc: usize;
-        let argv: *const *const u8;
-
-        unsafe {
-            asm!(
-                "mv {0}, a0", // argc from a0 (exec return value)
-                "mv {1}, a1", // argv from a1
-                out(reg) argc,
-                out(reg) argv,
-            )
-        };
-
+    /// `argv` must point to `argc` pointers to null-terminated strings, followed by a null pointer,
+    /// all valid for the rest of the program.
+    pub unsafe fn new(argc: usize, argv: *const *const u8) -> Self {
         Self { argc, argv }
     }
 

@@ -239,6 +239,9 @@ pub fn exec(path: &Path, argv: &[&str]) -> Result<usize> {
     let stackbase = sp - USERSTACK * PGSIZE;
 
     // copy argument strings into new stack, remember their addresses in `ustack[]`
+    // there are argc + 1 entries.
+    // each arg string is null-terminated.
+    // the whole args list is also null-terminated.
     let mut ustack = [0u64; MAXARG];
     let mut argc = 0;
 
@@ -304,7 +307,7 @@ pub fn exec(path: &Path, argv: &[&str]) -> Result<usize> {
     // argc is returned via the system call return value at the end
     trapframe.a1 = sp;
 
-    trapframe.epc = elf.entry as usize; // initial program counter = lib.c:start()
+    trapframe.epc = elf.entry as usize; // initial program counter = _start()
     trapframe.sp = sp; // initial stack pointer
 
     old_pagetable.proc_free(old_size);
