@@ -79,10 +79,7 @@ pub fn sys_fork(_args: &SyscallArgs) -> Result<usize> {
 
 pub fn sys_wait(args: &SyscallArgs) -> Result<usize> {
     let addr = args.get_addr(0);
-    match proc::wait(addr) {
-        Some(pid) => Ok(*pid),
-        None => err!(SysError::NoChildren),
-    }
+    Ok(*proc::wait(addr)?)
 }
 
 pub fn sys_sbrk(args: &SyscallArgs) -> Result<usize> {

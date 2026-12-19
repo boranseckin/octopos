@@ -1105,8 +1105,13 @@ pub fn exit(status: isize) -> ! {
     unreachable!("zombie exit");
 }
 
-/// Waits for a child process to exit and return its pid or None if there are no children.
-pub fn wait(addr: VA) -> Option<Pid> {
+/// Waits for a child to exit, writes its exit status to `addr` unless null, and returns its pid.
+///
+/// # Errors
+/// - `NoChildren`: the caller has no children.
+/// - `Interrupted`:  the caller was killed while waiting.
+/// - `Vm(..)`: `addr` is not writable. The child is not reaped and can be waited for again.
+pub fn wait(addr: VA) -> Result<Pid> {
     let current_proc = current_proc();
     let current_id = current_proc.id;
 
@@ -1133,8 +1138,7 @@ pub fn wait(addr: VA) -> Option<Pid> {
                         // # Safety: we are the current proc
                         unsafe { current_proc.data_mut() }
                             .pagetable_mut()
-                            .copy_to(xstate_bytes, addr)
-                            .expect("wait copy out xstate");
+                            .copy_to(xstate_bytes, addr)?;
                     }
 
                     // clear the parent relationship
@@ -1142,14 +1146,17 @@ pub fn wait(addr: VA) -> Option<Pid> {
 
                     proc.free(inner);
 
-                    return Some(Pid(pid));
+                    return Ok(Pid(pid));
                 }
             }
         }
 
-        // No point waiting if we don't have any children.
-        if !have_kids || current_proc.inner.lock().killed {
-            return None;
+        if !have_kids {
+            err!(ProcError::Sys(SysError::NoChildren));
+        }
+
+        if current_proc.inner.lock().killed {
+            err!(ProcError::Sys(SysError::Interrupted));
         }
 
         // Wait for a child to exit.

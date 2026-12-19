@@ -6,7 +6,7 @@ use user::prelude::*;
 use user::io::pipe;
 use user::process::{fork, getpid, kill, sleep, wait};
 use user::random::random;
-use user::syscall::raw;
+use user::syscall::{check, raw};
 
 /// getpid must return a valid (non-zero) pid, and a forked child must receive a
 /// different pid from its parent.
@@ -132,6 +132,36 @@ fn test_wait_only_own_children() {
     );
 }
 
+/// Wait for a child with a bad address for exit code, then wait again with a good address.
+/// First wait should fail and not reap the child, and the second wait should succeed.
+fn test_wait_with_bad_addr() {
+    let magic = 7;
+
+    let pid = fork().expect("fork");
+    if pid == 0 {
+        // Child: exit with a known exit code.
+        exit(magic);
+    }
+
+    // Parent: wait for the child with bad address (MAXVA)
+    assert_eq!(
+        check(raw::wait((1usize << 32) as *mut _)),
+        Err(SysError::BadAddress)
+    );
+
+    // non-null but invalid address
+    assert_eq!(
+        check(raw::wait(core::ptr::dangling_mut())),
+        Err(SysError::BadAddress)
+    );
+
+    // wait for the child with good address.
+    let mut code = 0;
+    let p = wait(&mut code).expect("wait");
+    assert_eq!(p, pid);
+    assert_eq!(code, magic);
+}
+
 /// random fills every byte of a buffer that spans several of the kernel's 256-byte chunks.
 fn test_random_spans_chunks() {
     const LEN: usize = 1000; // three full chunks and a partial one
@@ -186,6 +216,7 @@ fn main(_args: Args) {
     test_kill();
     test_kill_invalid_pid();
     test_wait_only_own_children();
+    test_wait_with_bad_addr();
     test_random_spans_chunks();
     test_random_differs();
     test_random_huge_length();
