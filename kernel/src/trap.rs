@@ -1,9 +1,10 @@
+use core::fmt;
 use core::mem;
 
 use crate::kernelvec::kernelvec;
 use crate::memlayout::{E1000_IRQ, TRAMPOLINE, UART0_IRQ, VIRTIO0_IRQ};
 use crate::param::{TICKS_PER_SEC, TIMEBASE_HZ};
-use crate::proc;
+use crate::proc::{self, Proc};
 use crate::riscv::interrupts;
 use crate::riscv::registers::{satp, scause, sepc, sstatus, stimecmp, stval, stvec, time, tp};
 use crate::spinlock::SpinLock;
@@ -15,6 +16,29 @@ use crate::vm::VA;
 use crate::{e1000, plic};
 
 pub static TICKS: SpinLock<usize> = SpinLock::new(0, "time");
+
+/// Marks the current process as killed by a fault, and prints why.
+fn kill_for_fault(proc: &Proc, except: scause::Exception, details: Option<&dyn fmt::Display>) {
+    let (pid, name) = {
+        let mut inner = proc.inner.lock();
+        inner.killed = true;
+        (inner.pid, inner.name)
+    };
+
+    let reason = fmt::from_fn(|f| match details {
+        Some(d) => write!(f, "{except} ({d})"),
+        None => write!(f, "{except}"),
+    });
+
+    println!(
+        "! pid {} ({}): killed due to {} sepc=0x{:x} stval=0x{:x}",
+        pid,
+        name,
+        reason,
+        unsafe { sepc::read() },
+        unsafe { stval::read() },
+    );
+}
 
 /// Handles an interrupt, exception, or system call from user space.
 ///
@@ -67,21 +91,7 @@ pub unsafe fn usertrap() {
                 // vmfault handles the page fault
                 // if err, either out-of-memory or out-of-bound, kill the process
                 if let Err(e) = pagetable.vmfault(VA::from(stval::read())) {
-                    let (pid, name) = {
-                        let mut inner = proc.inner.lock();
-                        inner.killed = true;
-                        (inner.pid, inner.name)
-                    };
-
-                    println!(
-                        "! pid {} ({}): killed by {} ({}) sepc=0x{:x} stval=0x{:x}",
-                        pid,
-                        name,
-                        except,
-                        e,
-                        sepc::read(),
-                        stval::read(),
-                    );
+                    kill_for_fault(proc, except, Some(&e));
                 }
             }
 
@@ -96,13 +106,15 @@ pub unsafe fn usertrap() {
                 // nothing to do
             }
 
-            // something else
-            _ => {
+            // any other interrupt that device_interrupt did not handle should not be enabled
+            // this is a kernel bug, panic
+            scause::Trap::Interrupt(_) => {
                 let (pid, name) = {
                     let inner = proc.inner.lock();
                     (inner.pid, inner.name)
                 };
-                println!(
+
+                panic!(
                     "! pid {} ({}): unexpected interrupt scause=0x{:x} sepc=0x{:x} stval=0x{:x}",
                     pid,
                     name,
@@ -110,6 +122,12 @@ pub unsafe fn usertrap() {
                     sepc::read(),
                     stval::read(),
                 );
+            }
+
+            // any other exception must be caused by the instruction the user process ran
+            // this is a user bug, kill process
+            scause::Trap::Exception(except) => {
+                kill_for_fault(proc, except, None);
             }
         }
 
@@ -206,13 +224,12 @@ pub unsafe fn kerneltrap() {
                 } => {}
 
             _ => {
-                println!(
-                    "scause=0x{:X} sepc=0x{:X} stval=0x{:X}",
+                panic!(
+                    "! kerneltrap scause=0x{:X} sepc=0x{:X} stval=0x{:X}",
                     scause.bits(),
                     sepc::read(),
                     stval::read()
                 );
-                panic!("kerneltrap");
             }
         }
 
@@ -263,7 +280,7 @@ fn device_interrupt(intr: scause::Interrupt) -> Option<InterruptType> {
                 UART0_IRQ => uart::handle_interrupt(),
                 VIRTIO0_IRQ => virtio_disk::handle_interrupt(),
                 E1000_IRQ => e1000::handle_interrupt(),
-                _ => println!("unexpected interrupt irq = {}", irq),
+                _ => println!("! unexpected interrupt irq = {}", irq),
             }
 
             if irq != 0 {

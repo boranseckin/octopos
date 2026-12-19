@@ -229,6 +229,44 @@ fn test_random_huge_length() {
     random(&mut buf).expect("random after a failed call");
 }
 
+// An illegal instruction kills the process.
+fn test_illegal_instruction() {
+    let pid = fork().expect("fork");
+    if pid == 0 {
+        // SAFETY: unimp is an unimplemented instruction that should raise an exception.
+        unsafe { core::arch::asm!("unimp") };
+
+        // should be killed before this exit
+        exit(0);
+    }
+
+    let mut code = 0;
+    let reaped = wait(&mut code).expect("wait");
+    assert_eq!(reaped, pid, "reaped wrong child");
+    assert_eq!(code as isize, -1, "kernel kill code");
+}
+
+/// Jumping to an unmaped address raises an instruction page fault.
+fn test_instruction_page_fault() {
+    // Below MAXVA (1 << 38), but far above binary's size, so it's a page-table miss.
+    const UNMAPPED: usize = core::hint::black_box(1 << 32);
+
+    let pid = fork().expect("fork");
+    if pid == 0 {
+        // SAFETY: the targe is intentionally unmapped.
+        let jump = unsafe { core::mem::transmute::<usize, extern "C" fn()>(UNMAPPED) };
+        jump();
+
+        // should be killed before this exit
+        exit(0);
+    }
+
+    let mut code = 0;
+    let reaped = wait(&mut code).expect("wait");
+    assert_eq!(reaped, pid, "reaped wrong child");
+    assert_eq!(code as isize, -1, "kernel kill code");
+}
+
 fn main(_args: Args) {
     test_getpid();
     test_wait_no_children();
@@ -241,6 +279,8 @@ fn main(_args: Args) {
     test_random_spans_chunks();
     test_random_differs();
     test_random_huge_length();
+    test_illegal_instruction();
+    test_instruction_page_fault();
 }
 
 user::entry!(main);
