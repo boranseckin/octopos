@@ -1,5 +1,5 @@
 use crate::file::Ioctl;
-use crate::proc::{self, Channel, Pid, PROC_TABLE};
+use crate::proc::{self, Channel, PROC_TABLE, Pid};
 use crate::spinlock::SpinLock;
 use crate::syscall::{Result, SysError};
 use crate::uart;
@@ -205,7 +205,7 @@ impl Console {
             // kill the process if any
             c if c == ctrl(b'C') => {
                 if let Some(pid) = console.foreground_pid {
-                    proc::kill(pid);
+                    let _ = proc::kill(pid);
                 }
             }
 

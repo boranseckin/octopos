@@ -13,7 +13,7 @@ use crate::fs::{self, Inode, Path};
 use crate::log::Operation;
 use crate::memlayout::{TRAMPOLINE, TRAPFRAME};
 use crate::param::{MAX_PROC_NAME, NCPU, NKSTACK_PAGES, NOFILE, NPROC, ROOTDEV};
-use crate::riscv::{interrupts, registers::tp, PGSIZE, PTE_R, PTE_W, PTE_X};
+use crate::riscv::{PGSIZE, PTE_R, PTE_W, PTE_X, interrupts, registers::tp};
 use crate::spinlock::{SpinLock, SpinLockGuard};
 use crate::stack::{BootStack, KernelStack};
 use crate::swtch::swtch;
@@ -21,7 +21,7 @@ use crate::sync::OnceLock;
 use crate::syscall::SysError;
 use crate::trampoline::trampoline;
 use crate::trap::usertrapret;
-use crate::vm::{self, Kvm, Page, Uvm, VmError, PA, VA};
+use crate::vm::{self, Kvm, PA, Page, Uvm, VA, VmError};
 
 pub static CPU_TABLE: CpuTable = CpuTable::new();
 pub static PROC_TABLE: ProcTable = ProcTable::new();
@@ -1154,11 +1154,11 @@ pub fn wait(addr: VA) -> Result<Pid> {
         }
 
         if !have_kids {
-            err!(ProcError::Sys(SysError::NoChildren));
+            err!(SysError::NoChildren);
         }
 
         if current_proc.inner.lock().killed {
-            err!(ProcError::Sys(SysError::Interrupted));
+            err!(SysError::Interrupted);
         }
 
         // Wait for a child to exit.
@@ -1429,13 +1429,20 @@ pub fn wakeup_ticks(now: usize) {
     wakeup_when(|p| p.channel == Some(Channel::Ticks) || p.wake_at.is_some_and(|t| t <= now));
 }
 
-/// Kills the process with the given pid.
-///
+/// Marks the user process as killed and wakes it up if sleeping.
 /// The victim won't exit until it tries to return to user space (see `usertrap()` in trap.rs).
-pub fn kill(pid: Pid) -> bool {
+///
+/// # Errors
+/// - `NoProcess`: the process has exited.
+/// - `NotPermitted`: `pid` is a kernel thread, which never returns to user space to exit.
+pub fn kill(pid: Pid) -> Result<()> {
     for proc in PROC_TABLE.iter() {
         let mut inner = proc.inner.lock();
         if inner.state != ProcState::Unused && inner.pid == pid {
+            if inner.kernel {
+                err!(SysError::NotPermitted);
+            }
+
             inner.killed = true;
 
             if inner.state == ProcState::Sleeping {
@@ -1443,11 +1450,11 @@ pub fn kill(pid: Pid) -> bool {
                 inner.state = ProcState::Runnable;
             }
 
-            return true;
+            return Ok(());
         }
     }
 
-    false
+    err!(SysError::NoProcess)
 }
 
 /// Copies from kernel to user space.

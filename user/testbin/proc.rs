@@ -4,7 +4,7 @@
 use user::prelude::*;
 
 use user::io::pipe;
-use user::process::{fork, getpid, kill, sleep, wait};
+use user::process::{fork, getpid, kill, proc_get, sleep, wait};
 use user::random::random;
 use user::syscall::{check, raw};
 
@@ -93,13 +93,34 @@ fn test_kill() {
     assert_eq!(code as isize, -1, "killed child must have -1 exit code");
 }
 
-/// kill on a pid that does not exist must return an error.
+/// kill on a pid that does not exist must return no process.
 fn test_kill_invalid_pid() {
     assert_eq!(
         kill(0),
         Err(SysError::NoProcess),
         "kill with invalid pid must fail"
     );
+
+    assert_eq!(
+        kill(usize::MAX),
+        Err(SysError::NoProcess),
+        "kill with invalid pid must fail"
+    );
+}
+
+/// kill on a kernel thread must return not permitted.
+fn test_kill_kernel_thread() {
+    let kernel_proc = (0..)
+        .map_while(|i| proc_get(i).ok()) // Err(NoEntry) past the last slot ends the scan
+        .flatten() // skip unused slots (None)
+        .find(|p| p.kernel)
+        .expect("a kernel thread such as [net] exists");
+
+    assert_eq!(
+        kill(kernel_proc.pid as usize),
+        Err(SysError::NotPermitted),
+        "killing kernel thread must fail"
+    )
 }
 
 /// A process can wait for a grandchild via its direct child only. Once the child
@@ -214,6 +235,7 @@ fn main(_args: Args) {
     test_multiple_children();
     test_kill();
     test_kill_invalid_pid();
+    test_kill_kernel_thread();
     test_wait_only_own_children();
     test_wait_with_bad_addr();
     test_random_spans_chunks();

@@ -110,9 +110,7 @@ pub fn sys_sleep(args: &SyscallArgs) -> Result<usize> {
 pub fn sys_kill(args: &SyscallArgs) -> Result<usize> {
     let pid = args.get_raw(0);
 
-    if !proc::kill(Pid::from_raw(pid).ok_or(SysError::NoProcess)?) {
-        err!(SysError::NoProcess)
-    }
+    proc::kill(Pid::from_raw(pid).ok_or(SysError::NoProcess)?)?;
 
     Ok(0)
 }
