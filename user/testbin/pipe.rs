@@ -4,7 +4,7 @@
 use user::prelude::*;
 
 use user::io::pipe;
-use user::process::{ExitStatus, fork, wait};
+use user::process::{ExitStatus, KillCause, fork, wait};
 
 /// Write data into the write end of a pipe, close it, then drain the read end and verify that every
 /// byte arrives intact.
@@ -56,18 +56,59 @@ fn test_read_blocks_until_write() {
     read_file.close().expect("parent close read");
 }
 
-/// Writing to a pipe whose read end has been closed must return an error (EPIPE / broken pipe).
+/// Writing to a pipe whose read end has been closed kills the writer with `BrokenPipe`, as SIGPIPE
+/// does on Linux. The write runs in a child, because it would kill the test itself.
 fn test_write_to_closed_read_end() {
-    let (read_file, mut write_file) = pipe().expect("pipe");
-    read_file.close().expect("close read end");
+    let pid = fork().expect("fork");
+    if pid == 0 {
+        let (read_file, mut write_file) = pipe().expect("pipe");
+        read_file.close().expect("close read end");
 
+        // The write must not return; exit(0) below would report a missing kill.
+        let _ = write_file.write(b"data");
+        exit(0);
+    }
+
+    let (reaped, status) = wait().expect("wait");
+    assert_eq!(reaped, pid, "reaped wrong child");
     assert_eq!(
-        write_file.write(b"data"),
-        Err(SysError::BrokenPipe),
-        "write to broken pipe must fail"
+        status,
+        ExitStatus::Killed(KillCause::BrokenPipe),
+        "writer must be killed by a broken pipe"
     );
+}
 
-    write_file.close().expect("close write end");
+/// A writer blocked on a full pipe is killed with `BrokenPipe` when the reader closes, like
+/// `producer | head` once head exits.
+fn test_blocked_writer_reader_closes() {
+    let (mut read_file, mut write_file) = pipe().expect("pipe");
+
+    let pid = fork().expect("fork");
+    if pid == 0 {
+        read_file.close().expect("child close read");
+
+        // Writes forever; the pipe fills, and the writer blocks until the reader goes away.
+        // If the write returns an error instead, exit(0) reports the missing kill.
+        let chunk = [b'x'; 64];
+        while write_file.write(&chunk).is_ok() {}
+        exit(0);
+    }
+
+    write_file.close().expect("parent close write");
+
+    // Read a little, so the writer is known to be running, then leave.
+    let mut buf = [0u8; 16];
+    let n = read_file.read(&mut buf).expect("parent read");
+    assert!(n > 0, "writer produced data");
+    read_file.close().expect("parent close read");
+
+    let (reaped, status) = wait().expect("wait");
+    assert_eq!(reaped, pid, "reaped wrong child");
+    assert_eq!(
+        status,
+        ExitStatus::Killed(KillCause::BrokenPipe),
+        "blocked writer must be killed when the reader closes"
+    );
 }
 
 /// Data flows correctly through a pipe when handed across a fork: the parent
@@ -131,6 +172,7 @@ fn main(_args: Args) {
     test_basic_read_write();
     test_read_blocks_until_write();
     test_write_to_closed_read_end();
+    test_blocked_writer_reader_closes();
     test_parent_writes_child_reads();
     test_large_payload();
 }

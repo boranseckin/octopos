@@ -70,6 +70,7 @@ impl Expected for SysError {
                 | Self::AddressInUse
                 | Self::AddressUnavailable
                 | Self::NoDevice
+                | Self::BrokenPipe
         )
     }
 }

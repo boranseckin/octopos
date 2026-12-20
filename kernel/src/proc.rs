@@ -666,6 +666,15 @@ impl ProcInner {
             kernel: false,
         }
     }
+
+    /// Records `cause` unless the process was already killed, and wakes it if sleeping.
+    pub fn mark_killed(&mut self, cause: KillCause) {
+        self.killed.get_or_insert(cause);
+
+        if self.state == ProcState::Sleeping {
+            self.state = ProcState::Runnable;
+        }
+    }
 }
 
 /// Private fields for Proc
@@ -1551,13 +1560,7 @@ pub fn kill(pid: Pid, cause: KillCause) -> Result<()> {
                 err!(SysError::NotPermitted);
             }
 
-            // only first cause is recorded
-            inner.killed.get_or_insert(cause);
-
-            if inner.state == ProcState::Sleeping {
-                // wakeup process from `sleep()`
-                inner.state = ProcState::Runnable;
-            }
+            inner.mark_killed(cause);
 
             return Ok(());
         }

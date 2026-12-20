@@ -40,8 +40,7 @@ fn kill_for_fault(proc: &Proc, except: scause::Exception, details: Option<&dyn f
 
     let (pid, name) = {
         let mut inner = proc.inner.lock();
-        // only set killed if it isn't already; first cause wins
-        inner.killed.get_or_insert(cause);
+        inner.mark_killed(cause);
         (inner.pid, inner.name)
     };
 

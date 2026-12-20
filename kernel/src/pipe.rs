@@ -2,7 +2,7 @@ use alloc::sync::Arc;
 
 use crate::file::{FILE_TABLE, File, FileType};
 use crate::fs::{self, FsError};
-use crate::proc::{self, Channel, current_proc_and_data_mut};
+use crate::proc::{self, Channel, KillCause, current_proc_and_data_mut};
 use crate::spinlock::SpinLock;
 use crate::syscall::{self, SysError};
 use crate::vm::VA;
@@ -115,6 +115,8 @@ impl Pipe {
                 err!(SysError::Interrupted);
             }
             if !inner.read_open {
+                // pipe-then-process lock order
+                proc.inner.lock().mark_killed(KillCause::BrokenPipe);
                 err!(SysError::BrokenPipe);
             }
 
