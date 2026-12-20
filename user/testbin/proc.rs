@@ -3,7 +3,7 @@
 
 use user::prelude::*;
 
-use user::io::pipe;
+use user::io::{close, pipe};
 use user::process::{ExitStatus, KillCause, fork, getpid, kill, proc_get, sleep, wait};
 use user::random::random;
 use user::syscall::{Syscall, check, raw};
@@ -284,6 +284,8 @@ fn test_exit_code_masked() {
 fn test_panic_aborts() {
     let pid = fork().expect("fork");
     if pid == 0 {
+        // close stderr to supress panic's print
+        close(Fd::STDERR).expect("close stderr");
         panic!("deliberate panic in a child");
     }
 
