@@ -527,14 +527,23 @@ impl core::fmt::Display for ProcState {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KillCause {
+    /// Interrupted via Ctrl-C
     Interrupt = 2,
+    /// Illegal instruction or unknown exception
     IllegalInstruction = 4,
+    /// Raised breakpoint via `ebreak`
     Breakpoint = 5,
+    /// User `panic!()`
     Abort = 6,
+    /// Misaligned instruction fetch or store
     BusError = 7,
+    /// Explicit kill with no further reason
     Kill = 9,
+    /// Page or access faults
     SegmentationFault = 11,
+    /// Write to a pipe with no reader left
     BrokenPipe = 13,
+    /// Polite stop request, `kill` tool's default
     Terminate = 15,
 }
 

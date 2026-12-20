@@ -129,8 +129,8 @@ pub mod raw {
         syscall0(Syscall::Fork)
     }
 
-    pub fn exit(code: usize) -> ! {
-        syscall1(Syscall::Exit, code);
+    pub fn exit(code: u8) -> ! {
+        syscall1(Syscall::Exit, code as usize);
         unreachable!();
     }
 

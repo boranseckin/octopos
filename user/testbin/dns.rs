@@ -27,7 +27,7 @@ const TEST_TIMEOUT: usize = 2;
 /// could give up between two attempts.
 const SERVER_WAIT: usize = 5;
 /// Fake server exit code for a query that doesn't match `EXAMPLE_QUERY`.
-const BAD_QUERY: usize = 100;
+const BAD_QUERY: u8 = 100;
 /// More queries than one process has file descriptors, to catch a leaked socket.
 const LEAK_QUERIES: usize = 20;
 
@@ -326,7 +326,7 @@ fn fake_server(port: u16, count: usize, respond: Respond) {
             received += 1;
         }
 
-        exit(received);
+        exit(u8::try_from(received).expect("query count fits in an exit code"));
     }
 
     // Only the child serves; the parent's copy must not keep the port bound once it exits.
@@ -339,9 +339,8 @@ fn server_queries() -> usize {
     let ExitStatus::Exited(code) = status else {
         panic!("fake server was killed: {:?}", status);
     };
-    let code = usize::from(code);
     assert_ne!(code, BAD_QUERY, "fake server got a malformed query");
-    code
+    usize::from(code)
 }
 
 fn fake_addr() -> SockAddr {

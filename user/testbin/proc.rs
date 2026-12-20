@@ -41,23 +41,23 @@ fn test_wait_no_children() {
 /// verify that each code is received exactly once. This exercises multi-child
 /// reaping regardless of scheduling order.
 fn test_multiple_children() {
-    const N: usize = 4;
+    const N: u8 = 4;
 
-    for i in 0..N {
+    for code in 1..=N {
         if fork().expect("fork") == 0 {
-            exit(i + 1); // exit codes 1..=N
+            exit(code);
         }
     }
 
     // Collect N children; track which exit codes we've seen.
-    let mut seen = [false; N + 1]; // index 0 unused; 1..=N are valid codes
+    let mut seen = [false; N as usize + 1]; // index 0 unused; 1..=N are valid codes
     for _ in 0..N {
         let (_, status) = wait().expect("wait");
         let ExitStatus::Exited(code) = status else {
             panic!("child was killed: {:?}", status);
         };
-        let code = usize::from(code);
         assert!((1..=N).contains(&code), "unexpected exit code {}", code);
+        let code = usize::from(code);
         assert!(!seen[code], "duplicate exit code {}", code);
         seen[code] = true;
     }
@@ -106,16 +106,17 @@ fn test_kill() {
     );
 }
 
-/// Issues the kill syscall with a full-width cause register, which `raw::kill` cannot express.
-fn kill_wide(pid: usize, cause: usize) -> isize {
+/// Issues a syscall with full-width argument registers. `raw` wrappers narrow some arguments
+/// (the kill cause, the exit code) to `u8`, so they cannot show how the kernel treats wider values.
+fn syscall_wide(syscall: Syscall, a0: usize, a1: usize) -> isize {
     let ret: isize;
-    // SAFETY: an ecall with the kill syscall number has no effect on this process's memory.
+    // SAFETY: the tests only pass syscalls whose arguments are plain integers, not pointers.
     unsafe {
         core::arch::asm!(
             "ecall",
-            in("a7") Syscall::Kill as usize,
-            inlateout("a0") pid as isize => ret,
-            in("a1") cause,
+            in("a7") syscall as usize,
+            inlateout("a0") a0 as isize => ret,
+            in("a1") a1,
         );
     }
     ret
@@ -137,7 +138,7 @@ fn test_kill_invalid_cause() {
     // 0x109 would become `Kill` (9) if the kernel truncated before validating.
     for cause in [0x109, usize::MAX] {
         assert_eq!(
-            check(kill_wide(pid, cause)),
+            check(syscall_wide(Syscall::Kill, pid, cause)),
             Err(SysError::InvalidArgument),
             "cause {cause:#x} must be rejected"
         );
@@ -224,7 +225,7 @@ fn test_wait_only_own_children() {
 /// Wait for a child with a bad address for exit code, then wait again with a good address.
 /// First wait should fail and not reap the child, and the second wait should succeed.
 fn test_wait_with_bad_addr() {
-    let magic = 7;
+    let magic: u8 = 7;
 
     let pid = fork().expect("fork");
     if pid == 0 {
@@ -247,7 +248,52 @@ fn test_wait_with_bad_addr() {
     // wait for the child with good address.
     let (p, status) = wait().expect("wait");
     assert_eq!(p, pid);
-    assert_eq!(status, ExitStatus::Exited(magic as u8));
+    assert_eq!(status, ExitStatus::Exited(magic));
+}
+
+/// The full 8-bit range of exit codes reaches the parent.
+fn test_exit_code_range() {
+    let pid = fork().expect("fork");
+    if pid == 0 {
+        exit(u8::MAX);
+    }
+
+    let (reaped, status) = wait().expect("wait");
+    assert_eq!(reaped, pid, "reaped wrong child");
+    assert_eq!(status, ExitStatus::Exited(u8::MAX), "exit code 255");
+}
+
+/// The kernel keeps only the low 8 bits of a wider exit code, as Linux does.
+fn test_exit_code_masked() {
+    let pid = fork().expect("fork");
+    if pid == 0 {
+        syscall_wide(Syscall::Exit, 0x1ff, 0);
+        unreachable!("exit returned");
+    }
+
+    let (reaped, status) = wait().expect("wait");
+    assert_eq!(reaped, pid, "reaped wrong child");
+    assert_eq!(
+        status,
+        ExitStatus::Exited(0xff),
+        "only the low byte survives"
+    );
+}
+
+/// A panic ends the process as killed by `Abort`, not as a normal exit.
+fn test_panic_aborts() {
+    let pid = fork().expect("fork");
+    if pid == 0 {
+        panic!("deliberate panic in a child");
+    }
+
+    let (reaped, status) = wait().expect("wait");
+    assert_eq!(reaped, pid, "reaped wrong child");
+    assert_eq!(
+        status,
+        ExitStatus::Killed(KillCause::Abort),
+        "panic must abort"
+    );
 }
 
 /// random fills every byte of a buffer that spans several of the kernel's 256-byte chunks.
@@ -316,6 +362,26 @@ fn test_illegal_instruction() {
     );
 }
 
+/// An ebreak raises a breakpoint exception; with no debugger, the kernel kills the process.
+fn test_breakpoint() {
+    let pid = fork().expect("fork");
+    if pid == 0 {
+        // SAFETY: ebreak only raises an exception; it touches no memory or registers.
+        unsafe { core::arch::asm!("ebreak") };
+
+        // should be killed before this exit
+        exit(0);
+    }
+
+    let (reaped, status) = wait().expect("wait");
+    assert_eq!(reaped, pid, "reaped wrong child");
+    assert_eq!(
+        status,
+        ExitStatus::Killed(KillCause::Breakpoint),
+        "kernel kill cause"
+    );
+}
+
 /// Jumping to an unmaped address raises an instruction page fault.
 fn test_instruction_page_fault() {
     // Below MAXVA (1 << 38), but far above binary's size, so it's a page-table miss.
@@ -350,10 +416,14 @@ fn main(_args: Args) {
     test_kill_kernel_thread();
     test_wait_only_own_children();
     test_wait_with_bad_addr();
+    test_exit_code_range();
+    test_exit_code_masked();
+    test_panic_aborts();
     test_random_spans_chunks();
     test_random_differs();
     test_random_huge_length();
     test_illegal_instruction();
+    test_breakpoint();
     test_instruction_page_fault();
 }
 

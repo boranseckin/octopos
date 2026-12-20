@@ -2,6 +2,8 @@
 
 pub extern crate alloc;
 
+use core::fmt::Write;
+
 #[macro_use]
 pub mod io;
 pub mod dns;
@@ -17,7 +19,8 @@ mod heap;
 mod line;
 
 use crate::env::Args;
-use crate::process::exit;
+use crate::io::Stderr;
+use crate::process::{KillCause, exit, getpid, kill};
 
 unsafe extern "Rust" {
     /// The main function of a user program.
@@ -59,6 +62,9 @@ extern "C" fn _start(argc: usize, argv: *const *const u8) -> ! {
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
-    eprintln!("! {}", info);
-    exit(1)
+    let _ = writeln!(Stderr, "! {info}");
+    let _ = kill(getpid(), KillCause::Abort);
+
+    // unreachable, usertrap exits before kill returns.
+    exit(0x7f)
 }

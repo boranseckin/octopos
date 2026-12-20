@@ -83,7 +83,8 @@ pub fn exec(path: &str, argv: &[&str]) -> SysError {
     SysError::from_code((-ret) as u16)
 }
 
-pub fn exit(code: usize) -> ! {
+/// Exits with `code`.
+pub fn exit(code: u8) -> ! {
     raw::exit(code)
 }
 
