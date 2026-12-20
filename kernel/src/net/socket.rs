@@ -404,7 +404,7 @@ impl RecvQueue {
         };
 
         loop {
-            if proc::current_proc().is_killed() {
+            if proc::current_proc().kill_cause().is_some() {
                 err!(NetError::Interrupted)
             }
 

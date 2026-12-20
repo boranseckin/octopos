@@ -3,7 +3,7 @@
 
 use user::prelude::*;
 
-use user::process::{exec, fork, poweroff, wait};
+use user::process::{ExitStatus, exec, fork, poweroff, wait};
 
 const TESTS: &[&str] = &[
     "/_fs",
@@ -34,10 +34,9 @@ fn main(_args: Args) {
             unreachable!("exec failed");
         }
 
-        let mut code = 0;
-        wait(&mut code).expect("wait failed");
+        let (_pid, status) = wait().expect("wait failed");
 
-        if code == 0 {
+        if status == ExitStatus::Exited(0) {
             println!("ok");
             passed += 1;
         } else {

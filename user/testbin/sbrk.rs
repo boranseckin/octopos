@@ -3,7 +3,7 @@
 
 use user::prelude::*;
 
-use user::process::{fork, sbrk, wait};
+use user::process::{ExitStatus, KillCause, fork, sbrk, wait};
 
 fn test_grow() {
     let base = sbrk(0x1000).expect("grow");
@@ -22,9 +22,12 @@ fn test_beyond_grow() {
         unreachable!("write beyond grow");
     }
 
-    let mut code = 0;
-    wait(&mut code).expect("wait");
-    assert_eq!(code as isize, -1, "child was not killed correctly");
+    let (_, status) = wait().expect("wait");
+    assert_eq!(
+        status,
+        ExitStatus::Killed(KillCause::SegmentationFault),
+        "child was not killed correctly"
+    );
 }
 
 fn test_multi_page_grow() {
@@ -47,9 +50,12 @@ fn test_shrink_untouched() {
         unreachable!("write beyond untouched shrink");
     }
 
-    let mut code = 0;
-    wait(&mut code).expect("wait");
-    assert_eq!(code as isize, -1, "child was not killed correctly");
+    let (_, status) = wait().expect("wait");
+    assert_eq!(
+        status,
+        ExitStatus::Killed(KillCause::SegmentationFault),
+        "child was not killed correctly"
+    );
 }
 
 /// Shrinking a page that was previously written to, then writing to it again, should kill the process.
@@ -63,9 +69,12 @@ fn test_shrink_touched() {
         unreachable!("write beyond touched shrink");
     }
 
-    let mut code = 0;
-    wait(&mut code).expect("wait");
-    assert_eq!(code as isize, -1, "child was not killed correctly");
+    let (_, status) = wait().expect("wait");
+    assert_eq!(
+        status,
+        ExitStatus::Killed(KillCause::SegmentationFault),
+        "child was not killed correctly"
+    );
 }
 
 /// After shrinking multiple pages, writing into any of the removed pages should kill the process.
@@ -79,9 +88,12 @@ fn test_multi_page_shrink() {
         unreachable!("write beyond multi-page shrink");
     }
 
-    let mut code = 0;
-    wait(&mut code).expect("wait");
-    assert_eq!(code as isize, -1, "child was not killed correctly");
+    let (_, status) = wait().expect("wait");
+    assert_eq!(
+        status,
+        ExitStatus::Killed(KillCause::SegmentationFault),
+        "child was not killed correctly"
+    );
 }
 
 /// Growing indefinitely should eventually exhaust memory and kill the process.
@@ -96,9 +108,12 @@ fn test_oom() {
         }
     }
 
-    let mut code = 0;
-    wait(&mut code).expect("wait");
-    assert_eq!(code as isize, -1, "child was not killed correctly");
+    let (_, status) = wait().expect("wait");
+    assert_eq!(
+        status,
+        ExitStatus::Killed(KillCause::SegmentationFault),
+        "child was not killed correctly"
+    );
 }
 
 fn main(_args: Args) {

@@ -8,7 +8,7 @@ use core::ptr;
 use user::prelude::*;
 
 use user::alloc::alloc::{alloc as raw_alloc, dealloc as raw_dealloc};
-use user::process::{fork, sbrk, wait};
+use user::process::{ExitStatus, fork, sbrk, wait};
 
 /// Allocator unit: one 16-byte header.
 const UNIT: usize = 16;
@@ -195,9 +195,8 @@ fn test_fork_isolation() {
         exit(0);
     }
 
-    let mut code = 0;
-    wait(&mut code).expect("wait");
-    assert_eq!(code, 0, "child failed");
+    let (_, status) = wait().expect("wait");
+    assert_eq!(status, ExitStatus::Exited(0), "child failed");
 
     assert!(
         v.iter().enumerate().all(|(i, &x)| x == i as u32),

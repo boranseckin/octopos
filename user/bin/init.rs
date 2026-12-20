@@ -63,8 +63,8 @@ fn main(_args: Args) {
 
         loop {
             // this call to wait() returns if the shell exits, or if a parentless process exits
-            let wpid = wait(&mut 0);
-            if let Ok(wpid) = wpid {
+            let wret = wait();
+            if let Ok((wpid, _)) = wret {
                 if wpid == pid {
                     // shell exited; restart it
                     break;

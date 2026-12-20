@@ -8,7 +8,9 @@ use kernel::abi::SysError;
 
 use crate::syscall::{check, check_unit, raw, validate_path};
 
-pub use kernel::abi::{MAXARG, ProcName, ProcOp, ProcState, RawProc, TICKS_PER_SEC};
+pub use kernel::abi::{
+    ExitStatus, KillCause, MAXARG, ProcName, ProcOp, ProcState, RawProc, TICKS_PER_SEC,
+};
 
 #[derive(Debug, Clone, Copy)]
 pub struct ProcInfo {
@@ -90,8 +92,10 @@ pub fn exit_with_msg(msg: impl Display) -> ! {
     exit(1);
 }
 
-pub fn wait(status: &mut usize) -> Result<usize, SysError> {
-    check(raw::wait(status as *mut usize))
+pub fn wait() -> Result<(usize, ExitStatus), SysError> {
+    let mut status = 0u32;
+    let ret = check(raw::wait(&mut status as *mut u32))?;
+    Ok((ret, ExitStatus::try_from(status)?))
 }
 
 pub fn kill(pid: usize) -> Result<(), SysError> {

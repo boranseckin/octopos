@@ -1,5 +1,5 @@
 use crate::file::Ioctl;
-use crate::proc::{self, Channel, PROC_TABLE, Pid};
+use crate::proc::{self, Channel, KillCause, PROC_TABLE, Pid};
 use crate::spinlock::SpinLock;
 use crate::syscall::{Result, SysError};
 use crate::uart;
@@ -113,7 +113,7 @@ impl Console {
         while len > 0 {
             // wait until interrupt handler has put some input into `buf`.
             while console.r == console.w {
-                if proc::current_proc().is_killed() {
+                if proc::current_proc().kill_cause().is_some() {
                     err!(SysError::Interrupted);
                 }
 
@@ -205,7 +205,7 @@ impl Console {
             // kill the process if any
             c if c == ctrl(b'C') => {
                 if let Some(pid) = console.foreground_pid {
-                    let _ = proc::kill(pid);
+                    let _ = proc::kill(pid, KillCause::Interrupt);
                 }
             }
 

@@ -398,8 +398,8 @@ fn run_cmd(cmd: CommandType, arena: &Arena) -> ! {
                     // parent closes pipes before waiting, or the right side would never see EOF
                     drop(read_file);
                     drop(write_file);
-                    wait(&mut 0).unwrap();
-                    wait(&mut 0).unwrap();
+                    wait().unwrap();
+                    wait().unwrap();
                     exit(0);
                 }
             }
@@ -410,7 +410,7 @@ fn run_cmd(cmd: CommandType, arena: &Arena) -> ! {
                 if pid == 0 {
                     arena.node(left)
                 } else {
-                    let _ = wait(&mut 0);
+                    let _ = wait();
                     arena.node(right)
                 }
             }
@@ -492,7 +492,7 @@ fn main(_args: Args) {
                     exit_with_msg("sh: syntax error");
                 } else {
                     ioctl(Fd::STDIN, Ioctl::CONSOLE_SET_FG_PID, pid).expect("sh: ioctl failed");
-                    wait(&mut 0).expect("sh: wait failed");
+                    wait().expect("sh: wait failed");
                     ioctl(Fd::STDIN, Ioctl::CONSOLE_SET_FG_PID, 0).expect("sh: ioctl failed");
                 }
             }

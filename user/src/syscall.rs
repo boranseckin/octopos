@@ -134,7 +134,7 @@ pub mod raw {
         unreachable!();
     }
 
-    pub fn wait(status: *mut usize) -> isize {
+    pub fn wait(status: *mut u32) -> isize {
         syscall1(Syscall::Wait, status as usize)
     }
 

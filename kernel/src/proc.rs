@@ -446,7 +446,7 @@ impl From<&Proc> for RawProc {
 
         let state = inner.state as u8;
         let pid = *inner.pid as u32;
-        let killed = if inner.killed { 1 } else { 0 };
+        let killed = if inner.killed.is_some() { 1 } else { 0 };
         let name = inner.name;
         let kernel = if inner.kernel { 1 } else { 0 };
         let size = value.size.load(Ordering::Relaxed) as u64;
@@ -522,6 +522,105 @@ impl core::fmt::Display for ProcState {
     }
 }
 
+/// Why a process was killed.
+/// Matches Linux kill signal encoding.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KillCause {
+    Interrupt = 2,
+    IllegalInstruction = 4,
+    Breakpoint = 5,
+    Abort = 6,
+    BusError = 7,
+    Kill = 9,
+    SegmentationFault = 11,
+    BrokenPipe = 13,
+    Terminate = 15,
+}
+
+impl KillCause {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            KillCause::Interrupt => "interrupted",
+            KillCause::IllegalInstruction => "illegal instruction",
+            KillCause::Breakpoint => "breakpoint",
+            KillCause::Abort => "aborted",
+            KillCause::BusError => "bus error",
+            KillCause::Kill => "killed",
+            KillCause::SegmentationFault => "segmentation fault",
+            KillCause::BrokenPipe => "broken pipe",
+            KillCause::Terminate => "terminated",
+        }
+    }
+}
+
+impl TryFrom<u8> for KillCause {
+    type Error = ProcError;
+
+    fn try_from(value: u8) -> core::result::Result<Self, Self::Error> {
+        match value {
+            2 => Ok(Self::Interrupt),
+            4 => Ok(Self::IllegalInstruction),
+            5 => Ok(Self::Breakpoint),
+            6 => Ok(Self::Abort),
+            7 => Ok(Self::BusError),
+            9 => Ok(Self::Kill),
+            11 => Ok(Self::SegmentationFault),
+            13 => Ok(Self::BrokenPipe),
+            15 => Ok(Self::Terminate),
+            _ => Err(ProcError::Sys(SysError::InvalidArgument)),
+        }
+    }
+}
+
+impl core::fmt::Display for KillCause {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.pad(self.as_str())
+    }
+}
+
+/// How a process exited, as reported by `wait`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitStatus {
+    Exited(u8),
+    Killed(KillCause),
+}
+
+impl Default for ExitStatus {
+    fn default() -> Self {
+        Self::Exited(0)
+    }
+}
+
+/// Wire encoding.
+/// 0..7: kill cause
+/// 8..16: exit code
+impl From<ExitStatus> for u32 {
+    fn from(value: ExitStatus) -> Self {
+        match value {
+            ExitStatus::Exited(code) => (code as u32) << 8,
+            ExitStatus::Killed(cause) => cause as u32,
+        }
+    }
+}
+
+impl TryFrom<u32> for ExitStatus {
+    type Error = ProcError;
+
+    fn try_from(value: u32) -> core::result::Result<Self, Self::Error> {
+        let cause = value & 0x7f;
+        if cause == 0 {
+            // lower 8 bits must be clear
+            ensure!(value & !0xFF00 == 0, SysError::InvalidArgument);
+            Ok(Self::Exited((value >> 8) as u8))
+        } else {
+            // above bit 7 must be clear
+            ensure!(value & !0x7f == 0, SysError::InvalidArgument);
+            Ok(Self::Killed(KillCause::try_from(value as u8)?))
+        }
+    }
+}
+
 /// Public fields for Proc
 ///
 /// Process lock must be held when accessing these.
@@ -533,10 +632,10 @@ pub struct ProcInner {
     pub channel: Option<Channel>,
     /// If Some, a sleeping proc becomes runnable once TICKS reaches this value.
     pub wake_at: Option<usize>,
-    /// If true, have been killed
-    pub killed: bool,
+    /// If Some, have been killed
+    pub killed: Option<KillCause>,
     /// Exit status to be returned to parent's wait
-    pub xstate: isize,
+    pub xstate: ExitStatus,
     /// Process ID
     pub pid: Pid,
     /// Proc name (as long as `PROC_NAME_LEN`, and possibly NULL terminated)
@@ -551,8 +650,8 @@ impl ProcInner {
             state: ProcState::Unused,
             channel: None,
             wake_at: None,
-            killed: false,
-            xstate: 0,
+            killed: None,
+            xstate: ExitStatus::Exited(0),
             pid: Pid(0),
             name: ProcName::EMPTY,
             kernel: false,
@@ -649,10 +748,10 @@ impl Proc {
         self.data().pagetable.is_none()
     }
 
-    /// Returns true if this process has been killed.
+    /// Returns the cause if this process has been killed.
     ///
     /// Acquires and releases the proc lock.
-    pub fn is_killed(&self) -> bool {
+    pub fn kill_cause(&self) -> Option<KillCause> {
         let inner = self.inner.lock();
         inner.killed
     }
@@ -711,8 +810,8 @@ impl Proc {
         inner.pid = Pid(0);
         inner.name = ProcName::EMPTY;
         inner.channel = None;
-        inner.killed = false;
-        inner.xstate = 0;
+        inner.killed = None;
+        inner.xstate = ExitStatus::Exited(0);
         inner.state = ProcState::Unused;
         inner.kernel = false;
     }
@@ -1067,7 +1166,7 @@ pub fn reparent(original: &Proc, parents: &mut SpinLockGuard<'_, [Option<usize>;
 /// Exits the current process and does not return.
 ///
 /// An exited process remains in the zombie state until its parent calls `wait`.
-pub fn exit(status: isize) -> ! {
+pub fn exit(status: ExitStatus) -> ! {
     let (proc, data) = current_proc_and_data_mut();
     assert!(!proc.is_init_proc(), "init exiting");
 
@@ -1135,7 +1234,7 @@ pub fn wait(addr: VA) -> Result<Pid> {
                     let pid = inner.pid.0;
 
                     if addr != 0 {
-                        let xstate_bytes = &inner.xstate.to_le_bytes();
+                        let xstate_bytes = &u32::from(inner.xstate).to_le_bytes();
 
                         // # Safety: we are the current proc
                         unsafe { current_proc.data_mut() }
@@ -1157,7 +1256,7 @@ pub fn wait(addr: VA) -> Result<Pid> {
             err!(SysError::NoChildren);
         }
 
-        if current_proc.inner.lock().killed {
+        if current_proc.kill_cause().is_some() {
             err!(SysError::Interrupted);
         }
 
@@ -1354,7 +1453,7 @@ pub unsafe fn kernel_thread_entry() {
 
     // if the function returns, exit gracefully.
     // TODO: kernel threads have no parent, they will stay as zombie if they return.
-    exit(0);
+    exit(ExitStatus::Exited(0));
 }
 
 /// Like `sleep`, but also wakes once `TICKS >= deadline`.
@@ -1435,7 +1534,7 @@ pub fn wakeup_ticks(now: usize) {
 /// # Errors
 /// - `NoProcess`: the process has exited.
 /// - `NotPermitted`: `pid` is a kernel thread, which never returns to user space to exit.
-pub fn kill(pid: Pid) -> Result<()> {
+pub fn kill(pid: Pid, cause: KillCause) -> Result<()> {
     for proc in PROC_TABLE.iter() {
         let mut inner = proc.inner.lock();
         if inner.state != ProcState::Unused && inner.pid == pid {
@@ -1443,7 +1542,8 @@ pub fn kill(pid: Pid) -> Result<()> {
                 err!(SysError::NotPermitted);
             }
 
-            inner.killed = true;
+            // only first cause is recorded
+            inner.killed.get_or_insert(cause);
 
             if inner.state == ProcState::Sleeping {
                 // wakeup process from `sleep()`

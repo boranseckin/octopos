@@ -5,7 +5,7 @@ use user::prelude::*;
 
 use user::fs::unlink;
 use user::io::{NOFILE, close, pipe};
-use user::process::{fork, wait};
+use user::process::{ExitStatus, fork, wait};
 
 const O_CREATE_RW: usize = OpenFlag::CREATE | OpenFlag::READ_WRITE | OpenFlag::TRUNCATE;
 
@@ -82,9 +82,12 @@ fn test_fd_inheritance_across_fork() {
 
     file.close().expect("parent close");
 
-    let mut code = 0;
-    wait(&mut code).expect("wait");
-    assert_eq!(code, 0, "child reported bad inherited read");
+    let (_, status) = wait().expect("wait");
+    assert_eq!(
+        status,
+        ExitStatus::Exited(0),
+        "child reported bad inherited read"
+    );
 
     unlink("/fd_inherit").expect("unlink");
 }
@@ -118,9 +121,12 @@ fn test_fork_inherited_offset() {
     // Parent closes its copy and waits; the child still has a reference.
     file.close().expect("parent close");
 
-    let mut code = 0;
-    wait(&mut code).expect("wait");
-    assert_eq!(code, 0, "child did not inherit correct offset");
+    let (_, status) = wait().expect("wait");
+    assert_eq!(
+        status,
+        ExitStatus::Exited(0),
+        "child did not inherit correct offset"
+    );
 
     unlink("/fd_shared_off").expect("unlink");
 }
@@ -255,9 +261,8 @@ fn test_drop_in_child_keeps_parent_open() {
         exit(0);
     }
 
-    let mut code = 0;
-    wait(&mut code).expect("wait");
-    assert_eq!(code, 0, "child failed");
+    let (_, status) = wait().expect("wait");
+    assert_eq!(status, ExitStatus::Exited(0), "child failed");
 
     let mut buf = [0u8; 8];
     let n = file.read(&mut buf).expect("parent read after child drop");

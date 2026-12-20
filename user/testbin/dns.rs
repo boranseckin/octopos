@@ -8,7 +8,7 @@ use user::io::{close, dup};
 use user::net::{Socket, SocketType};
 
 use user::dns::{self, DnsError};
-use user::process::{fork, wait};
+use user::process::{ExitStatus, fork, wait};
 
 const ID: u16 = 0x1a2b;
 const ADDR: Ipv4Addr = Ipv4Addr([192, 0, 2, 10]);
@@ -335,8 +335,11 @@ fn fake_server(port: u16, count: usize, respond: Respond) {
 
 /// Waits for the fake server and returns how many queries it received.
 fn server_queries() -> usize {
-    let mut code = 0;
-    wait(&mut code).expect("wait for fake server");
+    let (_, status) = wait().expect("wait for fake server");
+    let ExitStatus::Exited(code) = status else {
+        panic!("fake server was killed: {:?}", status);
+    };
+    let code = usize::from(code);
     assert_ne!(code, BAD_QUERY, "fake server got a malformed query");
     code
 }

@@ -3,7 +3,7 @@ use core::sync::atomic::Ordering;
 use crate::abi::ProcState;
 use crate::memlayout::QEMU_POWER;
 use crate::param::NPROC;
-use crate::proc::{self, Channel, Pid, RawProc};
+use crate::proc::{self, Channel, ExitStatus, KillCause, Pid, RawProc};
 use crate::rng::rand_bytes;
 use crate::syscall::{Result, SysError, SyscallArgs};
 use crate::trap::TICKS;
@@ -65,7 +65,8 @@ pub fn sys_proc(args: &SyscallArgs) -> Result<usize> {
 
 pub fn sys_exit(args: &SyscallArgs) -> ! {
     let n = args.get_int(0);
-    proc::exit(n);
+    // use lowest byte for exit status
+    proc::exit(ExitStatus::Exited(n as u8));
 }
 
 pub fn sys_getpid(args: &SyscallArgs) -> Result<usize> {
@@ -97,7 +98,7 @@ pub fn sys_sleep(args: &SyscallArgs) -> Result<usize> {
     let ticks0 = *ticks;
 
     while *ticks - ticks0 < duration {
-        if proc::current_proc().is_killed() {
+        if proc::current_proc().kill_cause().is_some() {
             err!(SysError::Interrupted);
         }
 
@@ -110,7 +111,10 @@ pub fn sys_sleep(args: &SyscallArgs) -> Result<usize> {
 pub fn sys_kill(args: &SyscallArgs) -> Result<usize> {
     let pid = args.get_raw(0);
 
-    proc::kill(Pid::from_raw(pid).ok_or(SysError::NoProcess)?)?;
+    proc::kill(
+        Pid::from_raw(pid).ok_or(SysError::NoProcess)?,
+        KillCause::Kill,
+    )?;
 
     Ok(0)
 }

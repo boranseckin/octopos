@@ -4,7 +4,7 @@
 use user::prelude::*;
 
 use user::io::pipe;
-use user::process::{fork, getpid, kill, proc_get, sleep, wait};
+use user::process::{ExitStatus, KillCause, fork, getpid, kill, proc_get, sleep, wait};
 use user::random::random;
 use user::syscall::{check, raw};
 
@@ -20,15 +20,18 @@ fn test_getpid() {
         exit(if child_pid != parent_pid { 0 } else { 1 });
     }
 
-    let mut code = 0;
-    wait(&mut code).expect("wait");
-    assert_eq!(code, 0, "child reported same pid as parent");
+    let (_, status) = wait().expect("wait");
+    assert_eq!(
+        status,
+        ExitStatus::Exited(0),
+        "child reported same pid as parent"
+    );
 }
 
 /// wait() with no living children must return `NoChildren`.
 fn test_wait_no_children() {
     assert_eq!(
-        wait(&mut 0),
+        wait(),
         Err(SysError::NoChildren),
         "wait with no children must fail"
     );
@@ -49,8 +52,11 @@ fn test_multiple_children() {
     // Collect N children; track which exit codes we've seen.
     let mut seen = [false; N + 1]; // index 0 unused; 1..=N are valid codes
     for _ in 0..N {
-        let mut code = 0;
-        wait(&mut code).expect("wait");
+        let (_, status) = wait().expect("wait");
+        let ExitStatus::Exited(code) = status else {
+            panic!("child was killed: {:?}", status);
+        };
+        let code = usize::from(code);
         assert!((1..=N).contains(&code), "unexpected exit code {}", code);
         assert!(!seen[code], "duplicate exit code {}", code);
         seen[code] = true;
@@ -86,11 +92,14 @@ fn test_kill() {
     kill(pid).expect("kill");
 
     // wait must return and reap the killed child.
-    let mut code = 0;
-    let reaped = wait(&mut code).expect("wait after kill");
+    let (reaped, status) = wait().expect("wait after kill");
     assert_eq!(reaped, pid, "reaped wrong pid");
-    // A killed process exits with a -1 status.
-    assert_eq!(code as isize, -1, "killed child must have -1 exit code");
+    // kill(2) does not take a cause yet, so the kernel uses `Kill`.
+    assert_eq!(
+        status,
+        ExitStatus::Killed(KillCause::Kill),
+        "killed child must report its cause"
+    );
 }
 
 /// kill on a pid that does not exist must return no process.
@@ -140,14 +149,13 @@ fn test_wait_only_own_children() {
     }
 
     // Parent: wait for the direct child only.
-    let mut code = 0;
-    let reaped = wait(&mut code).expect("wait");
+    let (reaped, status) = wait().expect("wait");
     assert_eq!(reaped, pid, "reaped wrong pid");
-    assert_eq!(code, 0, "child exit code");
+    assert_eq!(status, ExitStatus::Exited(0), "child exit code");
 
     // A second wait must fail because the parent has no more direct children.
     assert_eq!(
-        wait(&mut 0),
+        wait(),
         Err(SysError::NoChildren),
         "wait with no children must fail"
     );
@@ -177,10 +185,9 @@ fn test_wait_with_bad_addr() {
     );
 
     // wait for the child with good address.
-    let mut code = 0;
-    let p = wait(&mut code).expect("wait");
+    let (p, status) = wait().expect("wait");
     assert_eq!(p, pid);
-    assert_eq!(code, magic);
+    assert_eq!(status, ExitStatus::Exited(magic as u8));
 }
 
 /// random fills every byte of a buffer that spans several of the kernel's 256-byte chunks.
@@ -240,10 +247,13 @@ fn test_illegal_instruction() {
         exit(0);
     }
 
-    let mut code = 0;
-    let reaped = wait(&mut code).expect("wait");
+    let (reaped, status) = wait().expect("wait");
     assert_eq!(reaped, pid, "reaped wrong child");
-    assert_eq!(code as isize, -1, "kernel kill code");
+    assert_eq!(
+        status,
+        ExitStatus::Killed(KillCause::IllegalInstruction),
+        "kernel kill cause"
+    );
 }
 
 /// Jumping to an unmaped address raises an instruction page fault.
@@ -261,10 +271,13 @@ fn test_instruction_page_fault() {
         exit(0);
     }
 
-    let mut code = 0;
-    let reaped = wait(&mut code).expect("wait");
+    let (reaped, status) = wait().expect("wait");
     assert_eq!(reaped, pid, "reaped wrong child");
-    assert_eq!(code as isize, -1, "kernel kill code");
+    assert_eq!(
+        status,
+        ExitStatus::Killed(KillCause::SegmentationFault),
+        "kernel kill cause"
+    );
 }
 
 fn main(_args: Args) {

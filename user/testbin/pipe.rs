@@ -4,7 +4,7 @@
 use user::prelude::*;
 
 use user::io::pipe;
-use user::process::{fork, wait};
+use user::process::{ExitStatus, fork, wait};
 
 /// Write data into the write end of a pipe, close it, then drain the read end and verify that every
 /// byte arrives intact.
@@ -50,9 +50,8 @@ fn test_read_blocks_until_write() {
     assert_eq!(n, 5, "parent read byte count");
     assert_eq!(&buf[..n], b"hello", "parent read data");
 
-    let mut code = 0;
-    wait(&mut code).expect("wait");
-    assert_eq!(code, 0, "child did not exit cleanly");
+    let (_, status) = wait().expect("wait");
+    assert_eq!(status, ExitStatus::Exited(0), "child did not exit cleanly");
 
     read_file.close().expect("parent close read");
 }
@@ -92,9 +91,12 @@ fn test_parent_writes_child_reads() {
     write_file.write(b"octopos").expect("parent write");
     write_file.close().expect("parent close write");
 
-    let mut code = 0;
-    wait(&mut code).expect("wait");
-    assert_eq!(code, 0, "child reported pipe data mismatch");
+    let (_, status) = wait().expect("wait");
+    assert_eq!(
+        status,
+        ExitStatus::Exited(0),
+        "child reported pipe data mismatch"
+    );
 }
 
 /// Pipes can relay larger payloads that span multiple reads. We write 512 bytes

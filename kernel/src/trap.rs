@@ -4,7 +4,7 @@ use core::mem;
 use crate::kernelvec::kernelvec;
 use crate::memlayout::{E1000_IRQ, TRAMPOLINE, UART0_IRQ, VIRTIO0_IRQ};
 use crate::param::{TICKS_PER_SEC, TIMEBASE_HZ};
-use crate::proc::{self, Proc};
+use crate::proc::{self, ExitStatus, KillCause, Proc};
 use crate::riscv::interrupts;
 use crate::riscv::registers::{satp, scause, sepc, sstatus, stimecmp, stval, stvec, time, tp};
 use crate::spinlock::SpinLock;
@@ -19,9 +19,29 @@ pub static TICKS: SpinLock<usize> = SpinLock::new(0, "time");
 
 /// Marks the current process as killed by a fault, and prints why.
 fn kill_for_fault(proc: &Proc, except: scause::Exception, details: Option<&dyn fmt::Display>) {
+    let cause = match except {
+        scause::Exception::IllegalInstruction => KillCause::IllegalInstruction,
+        scause::Exception::Unknown => KillCause::IllegalInstruction,
+
+        scause::Exception::InstructionAddressMisaligned => KillCause::BusError,
+        scause::Exception::StoreAddressMisaligned => KillCause::BusError,
+
+        scause::Exception::InstructionAccessFault => KillCause::SegmentationFault,
+        scause::Exception::InstructionPageFault => KillCause::SegmentationFault,
+        scause::Exception::LoadAccessFault => KillCause::SegmentationFault,
+        scause::Exception::LoadPageFault => KillCause::SegmentationFault,
+        scause::Exception::StoreAccessFault => KillCause::SegmentationFault,
+        scause::Exception::StorePageFault => KillCause::SegmentationFault,
+
+        scause::Exception::Breakpoint => KillCause::Breakpoint,
+
+        scause::Exception::EnvironmentCall => unreachable!(),
+    };
+
     let (pid, name) = {
         let mut inner = proc.inner.lock();
-        inner.killed = true;
+        // only set killed if it isn't already; first cause wins
+        inner.killed.get_or_insert(cause);
         (inner.pid, inner.name)
     };
 
@@ -69,8 +89,8 @@ pub unsafe fn usertrap() {
         match scause.cause() {
             // System call
             scause::Trap::Exception(scause::Exception::EnvironmentCall) => {
-                if proc.inner.lock().killed {
-                    proc::exit(-1);
+                if let Some(cause) = proc.kill_cause() {
+                    proc::exit(ExitStatus::Killed(cause));
                 }
 
                 // sepc points to the ecall instruction, but we want to return to the next instruction.
@@ -131,8 +151,8 @@ pub unsafe fn usertrap() {
             }
         }
 
-        if proc.inner.lock().killed {
-            proc::exit(-1);
+        if let Some(cause) = proc.kill_cause() {
+            proc::exit(ExitStatus::Killed(cause));
         }
 
         if Some(InterruptType::Timer) == which_dev {

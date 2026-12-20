@@ -97,9 +97,8 @@ fn main(_args: Args) {
 
     drop(writers);
 
-    let mut status = 0;
     for _ in 0..NCPU {
-        wait(&mut status).expect("primes: wait failed");
+        wait().expect("primes: wait failed");
     }
 
     let par_elapsed = uptime().saturating_sub(par_start);

@@ -50,9 +50,8 @@ fn demo_process_management() {
         println!("    Worker {}: PID {}", i + 1, pid);
     }
 
-    let mut status = 0;
     for _ in 0..NCPU {
-        wait(&mut status).expect("demo: wait failed");
+        wait().expect("demo: wait failed");
     }
     println!("    All {} workers exited.", NCPU);
     println!();
@@ -85,8 +84,7 @@ fn demo_pipe_ipc() {
             let n = read_file.read(&mut buf).expect("demo: read failed");
             read_file.close().expect("demo: close failed");
 
-            let mut status = 0;
-            wait(&mut status).expect("demo: wait failed");
+            wait().expect("demo: wait failed");
 
             let msg = str::from_utf8(&buf[..n]).unwrap_or("(invalid utf-8)");
             println!(
@@ -120,9 +118,8 @@ fn demo_parallel_timing() {
         }
     }
 
-    let mut status = 0;
     for _ in 0..NCPU {
-        wait(&mut status).expect("demo: wait failed");
+        wait().expect("demo: wait failed");
     }
 
     let elapsed = uptime().saturating_sub(start);

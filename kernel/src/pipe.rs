@@ -111,7 +111,7 @@ impl Pipe {
 
         let mut i = 0;
         while i < n {
-            if proc.is_killed() {
+            if proc.kill_cause().is_some() {
                 err!(SysError::Interrupted);
             }
             if !inner.read_open {
@@ -148,7 +148,7 @@ impl Pipe {
         let mut i = 0;
 
         while inner.num_read == inner.num_write && inner.write_open {
-            if proc.is_killed() {
+            if proc.kill_cause().is_some() {
                 err!(SysError::Interrupted);
             }
 

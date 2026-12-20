@@ -2,7 +2,7 @@
 #![no_main]
 
 use user::env::Args;
-use user::process::{exit, fork, sbrk, wait};
+use user::process::{ExitStatus, exit, fork, sbrk, wait};
 
 /// Verify parent and child see independent copies of the same page after a write.
 fn test_basic_cow() {
@@ -14,9 +14,8 @@ fn test_basic_cow() {
         exit(0);
     }
 
-    let mut code = 0;
-    wait(&mut code).expect("wait");
-    assert_eq!(code, 0, "child did not exit cleanly");
+    let (_, status) = wait().expect("wait");
+    assert_eq!(status, ExitStatus::Exited(0), "child did not exit cleanly");
 
     assert_eq!(val, 42, "parent saw child's write");
 }
@@ -33,9 +32,8 @@ fn test_fork_chain() {
             exit(0);
         }
 
-        let mut code = 0;
-        wait(&mut code).expect("wait");
-        assert_eq!(code, 0, "child did not exit cleanly");
+        let (_, status) = wait().expect("wait");
+        assert_eq!(status, ExitStatus::Exited(0), "child did not exit cleanly");
     }
 
     assert_eq!(val, 0, "parent's val was modified");
@@ -59,9 +57,8 @@ fn test_full_page() {
         exit(0);
     }
 
-    let mut code = 0;
-    wait(&mut code).expect("wait");
-    assert_eq!(code, 0, "child did not exit cleanly");
+    let (_, status) = wait().expect("wait");
+    assert_eq!(status, ExitStatus::Exited(0), "child did not exit cleanly");
 
     // parent's page must still hold the original pattern
     for i in 0..0x1000 {
@@ -90,9 +87,8 @@ fn test_cow_lazy() {
         exit(0);
     }
 
-    let mut code = 0;
-    wait(&mut code).expect("wait");
-    assert_eq!(code, 0, "child did not exit cleanly");
+    let (_, status) = wait().expect("wait");
+    assert_eq!(status, ExitStatus::Exited(0), "child did not exit cleanly");
 
     // parent's page should still be zero-initialized
     assert_eq!(
