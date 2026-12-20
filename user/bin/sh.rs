@@ -8,7 +8,7 @@ use user::prelude::*;
 
 use user::fs::{MAXPATH, chdir};
 use user::io::{Ioctl, LineEditor, close, ioctl, pipe};
-use user::process::{exec, fork, wait};
+use user::process::{ExitStatus, KillCause, exec, fork, wait};
 
 const MAXARGS: usize = 16;
 const MAXNODES: usize = 16;
@@ -398,8 +398,10 @@ fn run_cmd(cmd: CommandType, arena: &Arena) -> ! {
                     // parent closes pipes before waiting, or the right side would never see EOF
                     drop(read_file);
                     drop(write_file);
-                    wait().unwrap();
-                    wait().unwrap();
+                    let (_, status1) = wait().expect("sh: wait failed");
+                    report(status1);
+                    let (_, status2) = wait().expect("sh: wait failed");
+                    report(status2);
                     exit(0);
                 }
             }
@@ -410,7 +412,8 @@ fn run_cmd(cmd: CommandType, arena: &Arena) -> ! {
                 if pid == 0 {
                     arena.node(left)
                 } else {
-                    let _ = wait();
+                    let (_, status) = wait().expect("sh: wait failed");
+                    report(status);
                     arena.node(right)
                 }
             }
@@ -422,6 +425,8 @@ fn run_cmd(cmd: CommandType, arena: &Arena) -> ! {
                     arena.node(cmd)
                 } else {
                     // do not wait
+                    // background jobs are reaped by init.
+                    // no error reporting with wait status.
                     exit(0);
                 }
             }
@@ -443,6 +448,16 @@ fn exec_cmd(cmd: &str, args: &[&str]) -> ! {
     exec(path_str, args);
     eprintln!("sh: exec failed {}", cmd);
     exit(1);
+}
+
+fn report(status: ExitStatus) {
+    match status {
+        ExitStatus::Exited(_) => {}
+        ExitStatus::Killed(cause) => match cause {
+            KillCause::Interrupt | KillCause::BrokenPipe => {}
+            _ => eprintln!("{cause}"),
+        },
+    }
 }
 
 fn main(_args: Args) {
@@ -492,7 +507,8 @@ fn main(_args: Args) {
                     exit_with_msg("sh: syntax error");
                 } else {
                     ioctl(Fd::STDIN, Ioctl::CONSOLE_SET_FG_PID, pid).expect("sh: ioctl failed");
-                    wait().expect("sh: wait failed");
+                    let (_, cause) = wait().expect("sh: wait failed");
+                    report(cause);
                     ioctl(Fd::STDIN, Ioctl::CONSOLE_SET_FG_PID, 0).expect("sh: ioctl failed");
                 }
             }

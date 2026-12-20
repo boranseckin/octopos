@@ -45,19 +45,23 @@ fn kill_for_fault(proc: &Proc, except: scause::Exception, details: Option<&dyn f
         (inner.pid, inner.name)
     };
 
-    let reason = fmt::from_fn(|f| match details {
-        Some(d) => write!(f, "{except} ({d})"),
-        None => write!(f, "{except}"),
-    });
+    // only print from kernel in debug.
+    // in release, user space learns the cause from wait.
+    if cfg!(debug_assertions) {
+        let reason = fmt::from_fn(|f| match details {
+            Some(d) => write!(f, "{except} ({d})"),
+            None => write!(f, "{except}"),
+        });
 
-    println!(
-        "! pid {} ({}): killed due to {} sepc=0x{:x} stval=0x{:x}",
-        pid,
-        name,
-        reason,
-        unsafe { sepc::read() },
-        unsafe { stval::read() },
-    );
+        println!(
+            "! pid {} ({}): killed due to {} sepc=0x{:x} stval=0x{:x}",
+            pid,
+            name,
+            reason,
+            unsafe { sepc::read() },
+            unsafe { stval::read() },
+        );
+    }
 }
 
 /// Handles an interrupt, exception, or system call from user space.
