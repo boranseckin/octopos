@@ -164,14 +164,18 @@ impl File {
     pub fn read(&self, addr: VA, n: usize) -> syscall::Result<usize> {
         let mut file_inner = FILE_TABLE.inner[self.id].lock();
 
-        if !file_inner.readable {
-            err!(SysError::BadDescriptor);
-        }
+        ensure!(file_inner.readable, SysError::BadDescriptor);
 
+        // Only inode arm keeps the file lock (to protect offset).
+        // Other arms release it before blocking on read.
         match &mut file_inner.r#type {
             FileType::None => panic!("fileread"),
 
-            FileType::Pipe { pipe } => pipe.read(addr, n),
+            FileType::Pipe { pipe } => {
+                let pipe = Arc::clone(pipe);
+                drop(file_inner);
+                pipe.read(addr, n)
+            }
 
             FileType::Inode { inode } => {
                 let inode = inode.clone();
@@ -189,10 +193,14 @@ impl File {
                 Ok(read? as usize)
             }
 
-            FileType::Device { inode: _, major } => match &DEVICES[*major as usize] {
-                Some(dev) => (dev.read)(addr, n),
-                None => err!(SysError::NoEntry),
-            },
+            FileType::Device { inode: _, major } => {
+                let major = *major;
+                drop(file_inner);
+                match &DEVICES[major as usize] {
+                    Some(dev) => (dev.read)(addr, n),
+                    None => err!(SysError::NoEntry),
+                }
+            }
 
             FileType::Socket { socket: _ } => {
                 // reads from socket should go through recv()
@@ -205,14 +213,18 @@ impl File {
     pub fn write(&mut self, addr: VA, n: usize) -> syscall::Result<usize> {
         let mut file_inner = FILE_TABLE.inner[self.id].lock();
 
-        if !file_inner.writeable {
-            err!(SysError::BadDescriptor);
-        }
+        ensure!(file_inner.writeable, SysError::BadDescriptor);
 
+        // Only inode arm keeps the file lock (to protect offset).
+        // Other arms release it before blocking on write.
         match &mut file_inner.r#type {
             FileType::None => panic!("filewrite"),
 
-            FileType::Pipe { pipe } => pipe.write(addr, n),
+            FileType::Pipe { pipe } => {
+                let pipe = Arc::clone(pipe);
+                drop(file_inner);
+                pipe.write(addr, n)
+            }
 
             FileType::Inode { inode } => {
                 let inode = inode.clone();
@@ -253,10 +265,14 @@ impl File {
                 Ok(n)
             }
 
-            FileType::Device { inode: _, major } => match &DEVICES[*major as usize] {
-                Some(dev) => (dev.write)(addr, n),
-                None => err!(SysError::NoEntry),
-            },
+            FileType::Device { inode: _, major } => {
+                let major = *major;
+                drop(file_inner);
+                match &DEVICES[major as usize] {
+                    Some(dev) => (dev.write)(addr, n),
+                    None => err!(SysError::NoEntry),
+                }
+            }
 
             FileType::Socket { socket: _ } => {
                 // writes to socket should go through send()
