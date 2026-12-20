@@ -158,8 +158,8 @@ pub mod raw {
         syscall3(Syscall::Proc, ProcOp::Get as usize, proc as usize, index)
     }
 
-    pub fn kill(pid: usize) -> isize {
-        syscall1(Syscall::Kill, pid)
+    pub fn kill(pid: usize, cause: u8) -> isize {
+        syscall2(Syscall::Kill, pid, cause as usize)
     }
 
     pub fn exec(path: *const u8, argv: *const *const u8) -> isize {

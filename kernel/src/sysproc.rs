@@ -108,13 +108,23 @@ pub fn sys_sleep(args: &SyscallArgs) -> Result<usize> {
     Ok(0)
 }
 
+/// Kills the process with pid with a cause.
+///
+/// # Arguments
+/// - `a0` (`Pid`): pid of the process.
+/// - `a1` (`u8`): cause of the kill.
+///
+/// # Errors
+/// - `InvalidArgument`: the cause is not a `KillCause` number.
+/// - `NoProcess`: the pid does not belong to an alive process.
+/// - `NotPermitted`: the process belongs to the kernel.
 pub fn sys_kill(args: &SyscallArgs) -> Result<usize> {
-    let pid = args.get_raw(0);
+    // validate cause before pid.
+    let cause =
+        KillCause::try_from(u8::try_from(args.get_raw(1)).map_err(|_| SysError::InvalidArgument)?)?;
+    let pid = Pid::from_raw(args.get_raw(0)).ok_or(SysError::NoProcess)?;
 
-    proc::kill(
-        Pid::from_raw(pid).ok_or(SysError::NoProcess)?,
-        KillCause::Kill,
-    )?;
+    proc::kill(pid, cause)?;
 
     Ok(0)
 }

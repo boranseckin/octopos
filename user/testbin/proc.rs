@@ -6,7 +6,7 @@ use user::prelude::*;
 use user::io::pipe;
 use user::process::{ExitStatus, KillCause, fork, getpid, kill, proc_get, sleep, wait};
 use user::random::random;
-use user::syscall::{check, raw};
+use user::syscall::{Syscall, check, raw};
 
 /// getpid must return a valid (non-zero) pid, and a forked child must receive a
 /// different pid from its parent.
@@ -67,9 +67,8 @@ fn test_multiple_children() {
     }
 }
 
-/// Killing a child process must cause wait to return for that child.
-/// The child sleeps in a loop; the parent kills it after a brief yield, then waits.
-fn test_kill() {
+/// Forks a child that sleeps until it is killed, and returns once the child is running.
+fn spawn_sleeper() -> usize {
     let (mut read_file, mut write_file) = pipe().expect("pipe");
 
     let pid = fork().expect("fork");
@@ -83,18 +82,23 @@ fn test_kill() {
         }
     }
 
-    // Parent waits for the ready signal before killing.
+    // Parent waits for the ready signal, so the kill finds the child sleeping.
     write_file.close().expect("parent close write");
     let mut buf = [0; 1];
     read_file.read(&mut buf).expect("parent read ready signal");
     read_file.close().expect("parent close read");
 
-    kill(pid).expect("kill");
+    pid
+}
 
-    // wait must return and reap the killed child.
+/// Killing a child process must cause wait to return for that child, with the cause given.
+fn test_kill() {
+    let pid = spawn_sleeper();
+
+    kill(pid, KillCause::Kill).expect("kill");
+
     let (reaped, status) = wait().expect("wait after kill");
     assert_eq!(reaped, pid, "reaped wrong pid");
-    // kill(2) does not take a cause yet, so the kernel uses `Kill`.
     assert_eq!(
         status,
         ExitStatus::Killed(KillCause::Kill),
@@ -102,16 +106,72 @@ fn test_kill() {
     );
 }
 
+/// Issues the kill syscall with a full-width cause register, which `raw::kill` cannot express.
+fn kill_wide(pid: usize, cause: usize) -> isize {
+    let ret: isize;
+    // SAFETY: an ecall with the kill syscall number has no effect on this process's memory.
+    unsafe {
+        core::arch::asm!(
+            "ecall",
+            in("a7") Syscall::Kill as usize,
+            inlateout("a0") pid as isize => ret,
+            in("a1") cause,
+        );
+    }
+    ret
+}
+
+/// kill with a number that is not a `KillCause` must fail without touching the target.
+fn test_kill_invalid_cause() {
+    let pid = spawn_sleeper();
+
+    // 0 (Linux's existence probe), and numbers between causes.
+    for cause in [0, 1, 3, 8, 16, u8::MAX] {
+        assert_eq!(
+            check(raw::kill(pid, cause)),
+            Err(SysError::InvalidArgument),
+            "cause {cause} must be rejected"
+        );
+    }
+
+    // 0x109 would become `Kill` (9) if the kernel truncated before validating.
+    for cause in [0x109, usize::MAX] {
+        assert_eq!(
+            check(kill_wide(pid, cause)),
+            Err(SysError::InvalidArgument),
+            "cause {cause:#x} must be rejected"
+        );
+    }
+
+    // The cause is validated before the pid, so a bad cause wins over a bad pid.
+    assert_eq!(
+        check(raw::kill(0, 0)),
+        Err(SysError::InvalidArgument),
+        "bad cause must be reported before bad pid"
+    );
+
+    // None of the rejected calls killed the child: the first cause wins, so a stray kill
+    // would show up instead of `Terminate`.
+    kill(pid, KillCause::Terminate).expect("kill");
+    let (reaped, status) = wait().expect("wait after kill");
+    assert_eq!(reaped, pid, "reaped wrong pid");
+    assert_eq!(
+        status,
+        ExitStatus::Killed(KillCause::Terminate),
+        "rejected kills must not affect the child"
+    );
+}
+
 /// kill on a pid that does not exist must return no process.
 fn test_kill_invalid_pid() {
     assert_eq!(
-        kill(0),
+        kill(0, KillCause::Kill),
         Err(SysError::NoProcess),
         "kill with invalid pid must fail"
     );
 
     assert_eq!(
-        kill(usize::MAX),
+        kill(usize::MAX, KillCause::Kill),
         Err(SysError::NoProcess),
         "kill with invalid pid must fail"
     );
@@ -126,7 +186,7 @@ fn test_kill_kernel_thread() {
         .expect("a kernel thread such as [net] exists");
 
     assert_eq!(
-        kill(kernel_proc.pid as usize),
+        kill(kernel_proc.pid as usize, KillCause::Kill),
         Err(SysError::NotPermitted),
         "killing kernel thread must fail"
     )
@@ -285,6 +345,7 @@ fn main(_args: Args) {
     test_wait_no_children();
     test_multiple_children();
     test_kill();
+    test_kill_invalid_cause();
     test_kill_invalid_pid();
     test_kill_kernel_thread();
     test_wait_only_own_children();

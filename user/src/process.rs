@@ -98,8 +98,8 @@ pub fn wait() -> Result<(usize, ExitStatus), SysError> {
     Ok((ret, ExitStatus::try_from(status)?))
 }
 
-pub fn kill(pid: usize) -> Result<(), SysError> {
-    check_unit(raw::kill(pid))
+pub fn kill(pid: usize, cause: KillCause) -> Result<(), SysError> {
+    check_unit(raw::kill(pid, cause as u8))
 }
 
 pub fn getpid() -> usize {
