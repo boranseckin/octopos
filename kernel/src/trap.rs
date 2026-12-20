@@ -52,8 +52,12 @@ fn kill_for_fault(proc: &Proc, except: scause::Exception, details: Option<&dyn f
             None => write!(f, "{except}"),
         });
 
+        let _lock = proc::lock_current_cpu();
+        let cpu_id = unsafe { proc::current_id() };
+
         println!(
-            "! pid {} ({}): killed due to {} sepc=0x{:x} stval=0x{:x}",
+            "! hart {} trap from proc {} ({}): killed due to {} sepc=0x{:x} stval=0x{:x}",
+            cpu_id,
             pid,
             name,
             reason,
