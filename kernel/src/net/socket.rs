@@ -36,7 +36,7 @@ impl TryFrom<usize> for SocketType {
             1 => Ok(Self::Udp),
             2 => Ok(Self::Ping),
             3 => Ok(Self::Packet),
-            _ => Err(NetError::BadSocket),
+            _ => Err(NetError::InvalidSocketType),
         }
     }
 }

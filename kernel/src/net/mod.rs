@@ -56,6 +56,7 @@ pub enum NetError {
     TimedOut,
     NotPermitted,
     AddressUnavailable,
+    InvalidSocketType,
 }
 
 impl core::fmt::Display for NetError {
@@ -82,6 +83,7 @@ impl core::fmt::Display for NetError {
             NetError::TimedOut => write!(f, "timed out"),
             NetError::NotPermitted => write!(f, "not permitted"),
             NetError::AddressUnavailable => write!(f, "address unavailable"),
+            NetError::InvalidSocketType => write!(f, "invalid socket type"),
         }
     }
 }

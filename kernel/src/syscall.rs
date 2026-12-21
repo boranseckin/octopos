@@ -229,6 +229,7 @@ impl From<NetError> for SysError {
             NetError::GatewayUnreachable => SysError::NetworkUnreachable,
             NetError::NotPermitted => SysError::NotPermitted,
             NetError::AddressUnavailable => SysError::AddressUnavailable,
+            NetError::InvalidSocketType => SysError::InvalidArgument,
         }
     }
 }
