@@ -12,6 +12,7 @@ pub use kernel::abi::{
     ExitStatus, KillCause, MAXARG, ProcName, ProcOp, ProcState, RawProc, TICKS_PER_SEC,
 };
 
+/// A process table entry, decoded from [`RawProc`].
 #[derive(Debug, Clone, Copy)]
 pub struct ProcInfo {
     pub pid: u32,
@@ -39,6 +40,9 @@ impl TryFrom<RawProc> for ProcInfo {
     }
 }
 
+/// Creates a child process. Returns the child's pid in the parent and 0 in the child.
+///
+/// Corresponds to [`Syscall::Fork`](kernel::abi::Syscall::Fork).
 pub fn fork() -> Result<usize, SysError> {
     check(raw::fork())
 }
@@ -49,6 +53,8 @@ pub fn fork() -> Result<usize, SysError> {
 /// stack buffer with null terminators and builds the pointer array expected by the kernel.
 ///
 /// Returns `SysError` because if `exec` returns at all, it failed.
+///
+/// Corresponds to [`Syscall::Exec`](kernel::abi::Syscall::Exec).
 pub fn exec(path: &str, argv: &[&str]) -> SysError {
     let cpath = match validate_path(path) {
         Ok(cpath) => cpath,
@@ -84,37 +90,59 @@ pub fn exec(path: &str, argv: &[&str]) -> SysError {
 }
 
 /// Exits with `code`.
+///
+/// Corresponds to [`Syscall::Exit`](kernel::abi::Syscall::Exit).
 pub fn exit(code: u8) -> ! {
     raw::exit(code)
 }
 
+/// Prints `msg` to stderr and exits with code 1.
 pub fn exit_with_msg(msg: impl Display) -> ! {
     eprintln!("{}", msg);
     exit(1);
 }
 
+/// Waits for a child to exit and returns its pid and exit status.
+///
+/// Corresponds to [`Syscall::Wait`](kernel::abi::Syscall::Wait).
 pub fn wait() -> Result<(usize, ExitStatus), SysError> {
     let mut status = 0u32;
     let ret = check(raw::wait(&mut status as *mut u32))?;
     Ok((ret, ExitStatus::try_from(status)?))
 }
 
+/// Kills process `pid` with `cause`.
+///
+/// Corresponds to [`Syscall::Kill`](kernel::abi::Syscall::Kill).
 pub fn kill(pid: usize, cause: KillCause) -> Result<(), SysError> {
     check_unit(raw::kill(pid, cause as u8))
 }
 
+/// Returns the calling process's pid.
+///
+/// Corresponds to [`Syscall::Getpid`](kernel::abi::Syscall::Getpid).
 pub fn getpid() -> usize {
     raw::getpid() as usize
 }
 
+/// Grows or shrinks the heap by `n` bytes and returns the previous end.
+///
+/// Corresponds to [`Syscall::Sbrk`](kernel::abi::Syscall::Sbrk).
 pub fn sbrk(n: isize) -> Result<usize, SysError> {
     check(raw::sbrk(n as usize))
 }
 
+/// Sleeps for `ticks` clock ticks, [`TICKS_PER_SEC`] per second.
+///
+/// Corresponds to [`Syscall::Sleep`](kernel::abi::Syscall::Sleep).
 pub fn sleep(ticks: usize) -> Result<(), SysError> {
     check_unit(raw::sleep(ticks))
 }
 
+/// Returns the process in table slot `index`, or `None` if the slot is unused; iterate until
+/// `NoEntry`.
+///
+/// Corresponds to [`ProcOp::Get`].
 pub fn proc_get(index: usize) -> Result<Option<ProcInfo>, SysError> {
     let mut raw_proc = RawProc::default();
 
@@ -127,14 +155,23 @@ pub fn proc_get(index: usize) -> Result<Option<ProcInfo>, SysError> {
     Ok(Some(ProcInfo::try_from(raw_proc)?))
 }
 
+/// Returns the number of clock ticks since boot.
+///
+/// Corresponds to [`Syscall::Uptime`](kernel::abi::Syscall::Uptime).
 pub fn uptime() -> usize {
     raw::uptime() as usize
 }
 
+/// Powers off the machine; QEMU exits with status `code`.
+///
+/// Corresponds to [`Syscall::Poweroff`](kernel::abi::Syscall::Poweroff).
 pub fn poweroff(code: u32) -> ! {
     raw::poweroff(code)
 }
 
+/// Reboots the machine.
+///
+/// Corresponds to [`Syscall::Reboot`](kernel::abi::Syscall::Reboot).
 pub fn reboot() -> ! {
     raw::reboot()
 }

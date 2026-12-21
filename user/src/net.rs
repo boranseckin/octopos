@@ -18,23 +18,37 @@ pub struct Socket {
 }
 
 impl Socket {
+    /// Opens a socket of type `typ` bound to `addr`.
+    ///
+    /// Corresponds to [`Syscall::Socket`](kernel::abi::Syscall::Socket).
     pub fn new(typ: SocketType, addr: SockAddr) -> Result<Self, SysError> {
         socket(typ, addr).map(|fd| Self { fd })
     }
 
+    /// Sends `buf` to `dest_addr` and returns its length.
+    ///
+    /// Corresponds to [`Syscall::Send`](kernel::abi::Syscall::Send).
     pub fn send(&self, buf: &[u8], dest_addr: SockAddr) -> Result<usize, SysError> {
         send(self.fd, buf, dest_addr)
     }
 
+    /// Receives one packet into `buf`, blocking until one arrives.
+    ///
+    /// Corresponds to [`Syscall::Receive`](kernel::abi::Syscall::Receive).
     pub fn receive<'a>(&self, buf: &'a mut [u8]) -> Result<Received<'a>, SysError> {
         receive(self.fd, buf)
     }
 
+    /// Makes [`receive`](Self::receive) fail with `TimedOut` after `ticks` clock ticks; 0 blocks
+    /// forever.
+    ///
+    /// Corresponds to [`Ioctl::SOCKET_SET_RECV_TIMEOUT`].
     pub fn set_recv_timeout(&self, ticks: usize) -> Result<(), SysError> {
         let _ = ioctl(self.fd, Ioctl::SOCKET_SET_RECV_TIMEOUT, ticks)?;
         Ok(())
     }
 
+    /// Returns the descriptor without giving up ownership.
     pub fn as_fd(&self) -> Fd {
         self.fd
     }
@@ -46,6 +60,10 @@ impl Drop for Socket {
     }
 }
 
+/// Opens a socket of type `typ` bound to `addr` and returns the raw descriptor. Prefer
+/// [`Socket`].
+///
+/// Corresponds to [`Syscall::Socket`](kernel::abi::Syscall::Socket).
 pub fn socket(typ: SocketType, addr: SockAddr) -> Result<Fd, SysError> {
     check(raw::socket(
         typ as usize,
@@ -54,6 +72,9 @@ pub fn socket(typ: SocketType, addr: SockAddr) -> Result<Fd, SysError> {
     .map(Fd)
 }
 
+/// Sends `buf` to `dest_addr` and returns its length.
+///
+/// Corresponds to [`Syscall::Send`](kernel::abi::Syscall::Send).
 pub fn send(fd: Fd, buf: &[u8], dest_addr: SockAddr) -> Result<usize, SysError> {
     check(raw::send(
         fd.as_raw(),
@@ -85,6 +106,10 @@ impl Received<'_> {
     }
 }
 
+/// Receives one packet into `buf`, blocking until one arrives. A packet larger than `buf` is cut
+/// short and flagged in [`Received::truncated`].
+///
+/// Corresponds to [`Syscall::Receive`](kernel::abi::Syscall::Receive).
 pub fn receive(fd: Fd, buf: &mut [u8]) -> Result<Received<'_>, SysError> {
     let mut src_addr = RawSockAddr::default();
 
@@ -104,6 +129,9 @@ pub fn receive(fd: Fd, buf: &mut [u8]) -> Result<Received<'_>, SysError> {
     })
 }
 
+/// Returns the interface at `index`; iterate until `NoEntry`, or use [`interface_iter`].
+///
+/// Corresponds to [`InterfaceOp::Get`](kernel::abi::InterfaceOp::Get).
 pub fn interface_get(index: usize) -> Result<RawInterface, SysError> {
     let mut raw_interface = RawInterface::default();
 
@@ -116,6 +144,8 @@ pub fn interface_get(index: usize) -> Result<RawInterface, SysError> {
 }
 
 /// Sets the IPv4 address of interface `id`. `0.0.0.0` clears it.
+///
+/// Corresponds to [`InterfaceOp::SetIpv4`](kernel::abi::InterfaceOp::SetIpv4).
 pub fn interface_set_ipv4(id: InterfaceId, addr: Ipv4Addr, prefix_len: u8) -> Result<(), SysError> {
     let raw_interface = RawInterface {
         id: id.0,
@@ -129,6 +159,9 @@ pub fn interface_set_ipv4(id: InterfaceId, addr: Ipv4Addr, prefix_len: u8) -> Re
     ))
 }
 
+/// Returns the route at `index`, highest priority first; iterate until `NoEntry`.
+///
+/// Corresponds to [`RouteOp::Get`](kernel::abi::RouteOp::Get).
 pub fn route_get(index: usize) -> Result<RouteEntry, SysError> {
     let mut raw_route = RawRoute::default();
 
@@ -137,12 +170,18 @@ pub fn route_get(index: usize) -> Result<RouteEntry, SysError> {
     Ok(RouteEntry::try_from(raw_route)?)
 }
 
+/// Adds `route`; `flags` holds [`RouteFlag`] bits.
+///
+/// Corresponds to [`RouteOp::Add`](kernel::abi::RouteOp::Add).
 pub fn route_add(route: &RouteEntry, flags: usize) -> Result<(), SysError> {
     let raw_route = RawRoute::from(*route);
 
     check_unit(raw::route_add(&raw_route as *const RawRoute, flags))
 }
 
+/// Removes the user-owned route with the same key as `route`.
+///
+/// Corresponds to [`RouteOp::Remove`](kernel::abi::RouteOp::Remove).
 pub fn route_remove(route: &RouteEntry) -> Result<(), SysError> {
     let raw_route = RawRoute::from(*route);
 

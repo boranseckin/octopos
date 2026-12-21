@@ -125,125 +125,155 @@ pub mod raw {
         ret
     }
 
+    /// Corresponds to [`Syscall::Fork`].
     pub fn fork() -> isize {
         syscall0(Syscall::Fork)
     }
 
+    /// Corresponds to [`Syscall::Exit`].
     pub fn exit(code: u8) -> ! {
         syscall1(Syscall::Exit, code as usize);
         unreachable!();
     }
 
+    /// Corresponds to [`Syscall::Wait`].
     pub fn wait(status: *mut u32) -> isize {
         syscall1(Syscall::Wait, status as usize)
     }
 
+    /// Corresponds to [`Syscall::Pipe`].
     pub fn pipe(fds: *mut usize) -> isize {
         syscall1(Syscall::Pipe, fds as usize)
     }
 
+    /// Corresponds to [`Syscall::Read`].
     pub fn read(fd: usize, buf: *mut u8, len: usize) -> isize {
         syscall3(Syscall::Read, fd, buf as usize, len)
     }
 
+    /// Corresponds to [`Syscall::Write`].
     pub fn write(fd: usize, buf: *const u8, len: usize) -> isize {
         syscall3(Syscall::Write, fd, buf as usize, len)
     }
 
+    /// Corresponds to [`Syscall::Seek`].
     pub fn seek(fd: usize, offset: usize, whence: usize) -> isize {
         syscall3(Syscall::Seek, fd, offset, whence)
     }
 
+    /// Corresponds to [`ProcOp::Get`].
     pub fn proc_get(proc: *mut RawProc, index: usize) -> isize {
         syscall3(Syscall::Proc, ProcOp::Get as usize, proc as usize, index)
     }
 
+    /// Corresponds to [`Syscall::Kill`].
     pub fn kill(pid: usize, cause: u8) -> isize {
         syscall2(Syscall::Kill, pid, cause as usize)
     }
 
+    /// Corresponds to [`Syscall::Exec`].
     pub fn exec(path: *const u8, argv: *const *const u8) -> isize {
         syscall2(Syscall::Exec, path as usize, argv as usize)
     }
 
+    /// Corresponds to [`Syscall::Fstat`].
     pub fn fstat(fd: usize, stat: *mut Stat) -> isize {
         syscall2(Syscall::Fstat, fd, stat as usize)
     }
 
+    /// Corresponds to [`Syscall::Chdir`].
     pub fn chdir(path: *const u8) -> isize {
         syscall1(Syscall::Chdir, path as usize)
     }
 
+    /// Corresponds to [`Syscall::Dup`].
     pub fn dup(fd: usize) -> isize {
         syscall1(Syscall::Dup, fd)
     }
 
+    /// Corresponds to [`Syscall::Getpid`].
     pub fn getpid() -> isize {
         syscall0(Syscall::Getpid)
     }
 
+    /// Corresponds to [`Syscall::Sbrk`].
     pub fn sbrk(n: usize) -> isize {
         syscall1(Syscall::Sbrk, n)
     }
 
+    /// Corresponds to [`Syscall::Sleep`].
     pub fn sleep(ticks: usize) -> isize {
         syscall1(Syscall::Sleep, ticks)
     }
 
+    /// Corresponds to [`Syscall::Uptime`].
     pub fn uptime() -> isize {
         syscall0(Syscall::Uptime)
     }
 
+    /// Corresponds to [`Syscall::Open`].
     pub fn open(path: *const u8, flags: usize) -> isize {
         syscall2(Syscall::Open, path as usize, flags)
     }
 
+    /// Corresponds to [`Syscall::Close`].
     pub fn close(fd: usize) -> isize {
         syscall1(Syscall::Close, fd)
     }
 
+    /// Corresponds to [`Syscall::Mknod`].
     pub fn mknod(path: *const u8, major: usize, minor: usize) -> isize {
         syscall3(Syscall::Mknod, path as usize, major, minor)
     }
 
+    /// Corresponds to [`Syscall::Unlink`].
     pub fn unlink(path: *const u8) -> isize {
         syscall1(Syscall::Unlink, path as usize)
     }
 
+    /// Corresponds to [`Syscall::Link`].
     pub fn link(old: *const u8, new: *const u8) -> isize {
         syscall2(Syscall::Link, old as usize, new as usize)
     }
 
+    /// Corresponds to [`Syscall::Mkdir`].
     pub fn mkdir(path: *const u8) -> isize {
         syscall1(Syscall::Mkdir, path as usize)
     }
 
+    /// Corresponds to [`Syscall::Poweroff`].
     pub fn poweroff(code: u32) -> ! {
         syscall1(Syscall::Poweroff, code as usize);
         unreachable!();
     }
 
+    /// Corresponds to [`Syscall::Reboot`].
     pub fn reboot() -> ! {
         syscall0(Syscall::Reboot);
         unreachable!();
     }
 
+    /// Corresponds to [`Syscall::Ioctl`].
     pub fn ioctl(fd: usize, cmd: usize, arg: usize) -> isize {
         syscall3(Syscall::Ioctl, fd, cmd, arg)
     }
 
+    /// Corresponds to [`Syscall::Socket`].
     pub fn socket(typ: usize, addr: *const RawSockAddr) -> isize {
         syscall2(Syscall::Socket, typ, addr as usize)
     }
 
+    /// Corresponds to [`Syscall::Send`].
     pub fn send(fd: usize, buf: *const u8, len: usize, dest_addr: *const RawSockAddr) -> isize {
         syscall4(Syscall::Send, fd, buf as usize, len, dest_addr as usize)
     }
 
+    /// Corresponds to [`Syscall::Receive`].
     pub fn receive(fd: usize, buf: *mut u8, len: usize, src_addr: *mut RawSockAddr) -> isize {
         syscall4(Syscall::Receive, fd, buf as usize, len, src_addr as usize)
     }
 
+    /// Corresponds to [`InterfaceOp::Get`].
     pub fn interface_get(interface: *mut RawInterface, index: usize) -> isize {
         syscall3(
             Syscall::Interface,
@@ -253,6 +283,7 @@ pub mod raw {
         )
     }
 
+    /// Corresponds to [`InterfaceOp::SetIpv4`].
     pub fn interface_set_ipv4(interface: *const RawInterface) -> isize {
         syscall3(
             Syscall::Interface,
@@ -262,18 +293,22 @@ pub mod raw {
         )
     }
 
+    /// Corresponds to [`RouteOp::Get`].
     pub fn route_get(route: *mut RawRoute, index: usize) -> isize {
         syscall3(Syscall::Route, RouteOp::Get as usize, route as usize, index)
     }
 
+    /// Corresponds to [`RouteOp::Add`].
     pub fn route_add(route: *const RawRoute, flags: usize) -> isize {
         syscall3(Syscall::Route, RouteOp::Add as usize, route as usize, flags)
     }
 
+    /// Corresponds to [`RouteOp::Remove`].
     pub fn route_remove(route: *const RawRoute) -> isize {
         syscall2(Syscall::Route, RouteOp::Remove as usize, route as usize)
     }
 
+    /// Corresponds to [`Syscall::Random`].
     pub fn random(buf: *mut u8, len: usize) -> isize {
         syscall2(Syscall::Random, buf as usize, len)
     }

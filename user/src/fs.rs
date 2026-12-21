@@ -15,11 +15,15 @@ pub struct File {
 
 impl File {
     /// Opens `path` read-only.
+    ///
+    /// Corresponds to [`Syscall::Open`](kernel::abi::Syscall::Open).
     pub fn open(path: &str) -> Result<Self, SysError> {
         open(path, OpenFlag::READ_ONLY).map(|fd| Self { fd })
     }
 
     /// Opens `path` write-only, creating it or truncating it.
+    ///
+    /// Corresponds to [`Syscall::Open`](kernel::abi::Syscall::Open).
     pub fn create(path: &str) -> Result<Self, SysError> {
         open(
             path,
@@ -29,6 +33,8 @@ impl File {
     }
 
     /// Opens `path` write-only for appending, creating it if missing.
+    ///
+    /// Corresponds to [`Syscall::Open`](kernel::abi::Syscall::Open).
     pub fn append(path: &str) -> Result<Self, SysError> {
         open(
             path,
@@ -37,7 +43,9 @@ impl File {
         .map(|fd| Self { fd })
     }
 
-    /// Opens `path` with raw `OpenFlag` bits.
+    /// Opens `path` with [`OpenFlag`] bits.
+    ///
+    /// Corresponds to [`Syscall::Open`](kernel::abi::Syscall::Open).
     pub fn open_with(path: &str, flags: usize) -> Result<Self, SysError> {
         open(path, flags).map(|fd| Self { fd })
     }
@@ -50,6 +58,7 @@ impl File {
         Self { fd }
     }
 
+    /// Returns the descriptor without giving up ownership.
     pub fn as_fd(&self) -> Fd {
         self.fd
     }
@@ -63,21 +72,32 @@ impl File {
     }
 
     /// Closes and reports the error that `Drop` would discard.
+    ///
+    /// Corresponds to [`Syscall::Close`](kernel::abi::Syscall::Close).
     pub fn close(self) -> Result<(), SysError> {
         let fd = self.into_fd();
         io::close(fd)
     }
 
+    /// Moves the file's offset and returns the new one.
+    ///
+    /// Corresponds to [`Syscall::Seek`](kernel::abi::Syscall::Seek).
     pub fn seek(&mut self, offset: isize, whence: Whence) -> Result<usize, SysError> {
         io::seek(self.fd, offset, whence)
     }
 
+    /// Returns the file's metadata.
+    ///
+    /// Corresponds to [`Syscall::Fstat`](kernel::abi::Syscall::Fstat).
     pub fn stat(&self) -> Result<Stat, SysError> {
         let mut st = Stat::default();
         fstat(self.fd, &mut st)?;
         Ok(st)
     }
 
+    /// Returns another owner of the same open file, sharing its offset.
+    ///
+    /// Corresponds to [`Syscall::Dup`](kernel::abi::Syscall::Dup).
     pub fn try_clone(&self) -> Result<Self, SysError> {
         io::dup(self.fd).map(|fd| Self { fd })
     }
@@ -101,36 +121,57 @@ impl Write for File {
     }
 }
 
+/// Opens `path` with [`OpenFlag`] bits and returns the raw descriptor. Prefer [`File`].
+///
+/// Corresponds to [`Syscall::Open`](kernel::abi::Syscall::Open).
 pub fn open(path: &str, flags: usize) -> Result<Fd, SysError> {
     let cpath = validate_path(path)?;
     check(raw::open(cpath.as_ptr(), flags)).map(Fd)
 }
 
+/// Creates a device file at `path`.
+///
+/// Corresponds to [`Syscall::Mknod`](kernel::abi::Syscall::Mknod).
 pub fn mknod(path: &str, major: usize, minor: usize) -> Result<(), SysError> {
     let cpath = validate_path(path)?;
     check_unit(raw::mknod(cpath.as_ptr(), major, minor))
 }
 
+/// Creates `new` as another name for the file at `old`.
+///
+/// Corresponds to [`Syscall::Link`](kernel::abi::Syscall::Link).
 pub fn link(old: &str, new: &str) -> Result<(), SysError> {
     let cold = validate_path(old)?;
     let cnew = validate_path(new)?;
     check_unit(raw::link(cold.as_ptr(), cnew.as_ptr()))
 }
 
+/// Removes the directory entry at `path`.
+///
+/// Corresponds to [`Syscall::Unlink`](kernel::abi::Syscall::Unlink).
 pub fn unlink(path: &str) -> Result<(), SysError> {
     let cpath = validate_path(path)?;
     check_unit(raw::unlink(cpath.as_ptr()))
 }
 
+/// Creates a directory at `path`.
+///
+/// Corresponds to [`Syscall::Mkdir`](kernel::abi::Syscall::Mkdir).
 pub fn mkdir(path: &str) -> Result<(), SysError> {
     let cpath = validate_path(path)?;
     check_unit(raw::mkdir(cpath.as_ptr()))
 }
 
+/// Writes the metadata of `fd` into `stat`.
+///
+/// Corresponds to [`Syscall::Fstat`](kernel::abi::Syscall::Fstat).
 pub fn fstat(fd: Fd, stat: &mut Stat) -> Result<(), SysError> {
     check_unit(raw::fstat(fd.as_raw(), stat as *mut Stat))
 }
 
+/// Changes the working directory to `path`.
+///
+/// Corresponds to [`Syscall::Chdir`](kernel::abi::Syscall::Chdir).
 pub fn chdir(path: &str) -> Result<(), SysError> {
     let cpath = validate_path(path)?;
     check_unit(raw::chdir(cpath.as_ptr()))

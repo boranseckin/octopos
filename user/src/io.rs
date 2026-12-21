@@ -27,18 +27,30 @@ impl core::fmt::Display for Fd {
     }
 }
 
+/// Duplicates `fd` into the lowest free descriptor.
+///
+/// Corresponds to [`Syscall::Dup`](kernel::abi::Syscall::Dup).
 pub fn dup(fd: Fd) -> Result<Fd, SysError> {
     check(raw::dup(fd.as_raw())).map(Fd)
 }
 
+/// Closes `fd`.
+///
+/// Corresponds to [`Syscall::Close`](kernel::abi::Syscall::Close).
 pub fn close(fd: Fd) -> Result<(), SysError> {
     check_unit(raw::close(fd.as_raw()))
 }
 
+/// Sends the device-specific command `cmd` with `arg` to `fd` and returns its result.
+///
+/// Corresponds to [`Syscall::Ioctl`](kernel::abi::Syscall::Ioctl).
 pub fn ioctl(fd: Fd, cmd: usize, arg: usize) -> Result<usize, SysError> {
     check(raw::ioctl(fd.as_raw(), cmd, arg))
 }
 
+/// Creates a pipe and returns its read and write ends.
+///
+/// Corresponds to [`Syscall::Pipe`](kernel::abi::Syscall::Pipe).
 pub fn pipe() -> Result<(File, File), SysError> {
     let mut fds = [0usize; 2];
     check_unit(raw::pipe(fds.as_mut_ptr()))?;
@@ -46,14 +58,23 @@ pub fn pipe() -> Result<(File, File), SysError> {
     unsafe { Ok((File::from_fd(Fd(fds[0])), File::from_fd(Fd(fds[1])))) }
 }
 
+/// Reads into `buf` and returns the number of bytes read, 0 at end of file.
+///
+/// Corresponds to [`Syscall::Read`](kernel::abi::Syscall::Read).
 pub fn read(fd: Fd, buf: &mut [u8]) -> Result<usize, SysError> {
     check(raw::read(fd.as_raw(), buf.as_mut_ptr(), buf.len()))
 }
 
+/// Writes `buf` and returns the number of bytes written.
+///
+/// Corresponds to [`Syscall::Write`](kernel::abi::Syscall::Write).
 pub fn write(fd: Fd, buf: &[u8]) -> Result<usize, SysError> {
     check(raw::write(fd.as_raw(), buf.as_ptr(), buf.len()))
 }
 
+/// Moves the offset of `fd` and returns the new offset.
+///
+/// Corresponds to [`Syscall::Seek`](kernel::abi::Syscall::Seek).
 pub fn seek(fd: Fd, offset: isize, whence: Whence) -> Result<usize, SysError> {
     check(raw::seek(fd.as_raw(), offset as usize, whence as usize))
 }

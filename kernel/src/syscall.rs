@@ -14,7 +14,7 @@ use crate::sysnet::*;
 use crate::sysproc::*;
 use crate::vm::{VA, VmError};
 
-/// System call numbers
+/// System calls.
 #[repr(usize)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Syscall {
