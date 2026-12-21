@@ -22,7 +22,7 @@ impl From<u8> for Ipv4Proto {
 }
 
 /// IPv4 Header
-/// https://en.wikipedia.org/wiki/IPv4#Packet_structure
+/// <https://en.wikipedia.org/wiki/IPv4#Packet_structure>
 #[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
 pub struct Ipv4Header {

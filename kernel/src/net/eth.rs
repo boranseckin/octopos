@@ -22,7 +22,7 @@ impl From<Be<u16>> for EtherType {
 }
 
 /// Ethernet Frame Header
-/// https://en.wikipedia.org/wiki/Ethernet_frame#Ethernet_II
+/// <https://en.wikipedia.org/wiki/Ethernet_frame#Ethernet_II>
 #[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
 pub struct EthernetHeader {

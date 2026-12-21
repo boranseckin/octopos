@@ -28,7 +28,7 @@ const JITTER: isize = TICKS_PER_SEC as isize; // +/- 1s
 const MAX_ATTEMPTS: u32 = 4;
 
 /// Vendor Information "Magic Cookie"
-/// https://www.rfc-editor.org/rfc/rfc1497
+/// <https://www.rfc-editor.org/rfc/rfc1497>
 const MAGIC_COOKIE: [u8; 4] = [0x63, 0x82, 0x53, 0x63];
 
 const DISCOVER: u8 = 1;
@@ -51,7 +51,7 @@ const OPT_PAD: u8 = 0;
 const OPT_END: u8 = 255;
 
 /// DHCP's BOOTP header structure as defined in RFC 2131
-/// https://www.rfc-editor.org/rfc/rfc2131
+/// <https://www.rfc-editor.org/rfc/rfc2131>
 #[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
 struct BootpHeader {
@@ -410,8 +410,8 @@ fn backoff(attempts: u32) -> usize {
     )
 }
 
-/// RFC 2131 4.4.5: the client SHOULD wait one-half of the remaining time until [deadline], down to
-/// a minimum of 60 seconds,
+/// RFC 2131 4.4.5: the client SHOULD wait one-half of the remaining time until \[deadline\], down
+/// to a minimum of 60 seconds,
 fn halfway(now: usize, until: usize) -> usize {
     // let remaining = until.saturating_sub(now);
     // let half_remaining = remaining / 2;

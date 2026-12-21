@@ -283,7 +283,7 @@ pub fn handle_interrupt() {
 /// Initializes the e1000 driver by mapping the MMIO region, resetting the device, setting up
 /// receive and transmit descriptor rings, configuring the MAC address, and enabling interrupts.
 ///
-/// Follows chapter 14 of https://pdos.csail.mit.edu/6.828/2025/readings/8254x_GBe_SDM.pdf.
+/// Follows chapter 14 of <https://pdos.csail.mit.edu/6.828/2025/readings/8254x_GBe_SDM.pdf>.
 ///
 /// # Safety
 ///

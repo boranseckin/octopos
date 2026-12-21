@@ -211,7 +211,7 @@ impl From<u8> for IcmpType {
 }
 
 /// ICMP Header
-/// https://en.wikipedia.org/wiki/Internet_Control_Message_Protocol#Header
+/// <https://en.wikipedia.org/wiki/Internet_Control_Message_Protocol#Header>
 #[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
 pub struct IcmpHeader {

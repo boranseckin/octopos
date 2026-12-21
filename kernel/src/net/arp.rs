@@ -122,7 +122,7 @@ impl From<Be<u16>> for ArpOp {
 }
 
 /// Address Resolution Protocol (ARP) Packet
-/// https://datatracker.ietf.org/doc/html/rfc826
+/// <https://datatracker.ietf.org/doc/html/rfc826>
 #[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
 struct ArpPacket {

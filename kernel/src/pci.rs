@@ -9,7 +9,7 @@ static MMIO_NEXT: SpinLock<usize> = SpinLock::new(PCI_MMIO, "pci_mmio");
 
 /// Calculates the offset into the PCI ECAM space for a given bus/device/function.
 ///
-/// https://docs.amd.com/r/en-US/pg344-pcie-dma-versal/Enhanced-Configuration-Access-Memory-Map
+/// <https://docs.amd.com/r/en-US/pg344-pcie-dma-versal/Enhanced-Configuration-Access-Memory-Map>
 ///
 /// The PCI ECAM (Enhanced Configuration Access Mechanism) space is organized as follows:
 /// - Bits 27:20 represent the bus number (256 buses)
