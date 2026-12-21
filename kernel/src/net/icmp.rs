@@ -4,7 +4,6 @@ use alloc::sync::Arc;
 use crate::net::eth::MTU;
 use crate::net::ipv4::{Destination, Ipv4Header, Ipv4Proto};
 use crate::net::socket::{RecvQueue, SockAddr};
-use crate::net::udp::UdpHeader;
 use crate::net::{self, Be, Ipv4Addr, NetError, NetworkHeader, Result, Unresolved};
 use crate::param::NSOCKET;
 use crate::spinlock::SpinLock;
@@ -12,7 +11,7 @@ use crate::spinlock::SpinLock;
 const EPHEMERAL_IDENT_START: u16 = 1;
 const EPHEMERAL_IDENT_END: u16 = u16::MAX;
 
-const MAX_ICMP_PAYLOAD: usize = MTU - Ipv4Header::SIZE - UdpHeader::SIZE;
+pub const MAX_ICMP_PAYLOAD: usize = MTU - Ipv4Header::SIZE - IcmpHeader::SIZE;
 
 /// Ping socket, only handles ICMP Echo.
 /// Identified by its echo identifier, like a UDP port.
@@ -226,6 +225,8 @@ pub struct IcmpHeader {
 }
 
 impl IcmpHeader {
+    pub const SIZE: usize = size_of::<Self>();
+
     const CODE_PORT_UNREACHABLE: u8 = 3;
 
     fn r#type(&self) -> IcmpType {

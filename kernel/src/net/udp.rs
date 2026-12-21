@@ -15,7 +15,7 @@ use crate::spinlock::SpinLock;
 const EPHEMERAL_PORT_START: u16 = 49152;
 const EPHEMERAL_PORT_END: u16 = 65535;
 
-const MAX_UDP_PAYLOAD: usize = MTU - Ipv4Header::SIZE - UdpHeader::SIZE;
+pub const MAX_UDP_PAYLOAD: usize = MTU - Ipv4Header::SIZE - UdpHeader::SIZE;
 
 /// A bound UDP socket. The binding is fixed at creation; only the receive state is mutable.
 /// The queue has a fixed maximum depth; if the queue is full, incoming datagrams for that port will

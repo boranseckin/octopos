@@ -24,16 +24,17 @@ const ANY_ETHER_TYPE: u16 = 0;
 #[repr(usize)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SocketType {
-    /// A UDP socket. The payload is the datagram's data, at most `MAX_UDP_PAYLOAD` bytes.
+    /// A UDP socket. The payload is the datagram's data, at most
+    /// [`MAX_UDP_PAYLOAD`](crate::net::udp::MAX_UDP_PAYLOAD) bytes.
     Udp = 1,
 
     /// An ICMP echo socket. The payload is a whole Echo Request or Reply, at most
-    /// `MAX_ICMP_PAYLOAD` bytes; on send, the kernel sets the identifier and checksum. The
-    /// address's port is the echo identifier.
+    /// [`MAX_ICMP_PAYLOAD`](crate::net::icmp::MAX_ICMP_PAYLOAD) bytes; on send, the kernel sets the
+    /// identifier and checksum. The address's port is the echo identifier.
     Ping = 2,
 
     /// A raw Ethernet socket. The payload is a whole frame of
-    /// [`EthernetHeader::SIZE`](crate::net::eth::EthernetHeader::SIZE) to `MAX_FRAME` bytes, sent
+    /// [`EthernetHeader::SIZE`](crate::net::eth::EthernetHeader::SIZE) to [`MAX_FRAME`] bytes, sent
     /// unchanged. On send, the address picks the interface, or the socket's bound one if it names
     /// none.
     Packet = 3,
