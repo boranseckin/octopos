@@ -341,24 +341,32 @@ impl File {
     }
 }
 
-/// File open flags
+/// Flags for [`Syscall::Open`](crate::syscall::Syscall::Open). Combine one access mode
+/// (`READ_ONLY`, `WRITE_ONLY` or `READ_WRITE`) with any of the others.
 pub struct OpenFlag;
 
 impl OpenFlag {
     pub const READ_ONLY: usize = 0x000;
     pub const WRITE_ONLY: usize = 0x001;
     pub const READ_WRITE: usize = 0x002;
+    /// Create a regular file if the path does not exist. An existing file or device is opened
+    /// as is; an existing directory fails with `AlreadyExists`.
     pub const CREATE: usize = 0x200;
+    /// Truncate a regular file to length 0.
     pub const TRUNCATE: usize = 0x400;
+    /// Move the offset to the end of the file before every write.
     pub const APPEND: usize = 0x800;
 }
 
-/// Where from the offset is calculated for seek.
+/// Where [`Syscall::Seek`](crate::syscall::Syscall::Seek) measures its offset from.
 #[repr(usize)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Whence {
+    /// The start of the file.
     Start = 0,
+    /// The current offset.
     Current = 1,
+    /// The end of the file.
     End = 2,
 }
 

@@ -32,6 +32,7 @@ pub fn fd_alloc(file: File) -> Result<usize> {
     err!(SysError::TooManyFiles)
 }
 
+/// Implements [Syscall::Dup](crate::syscall::Syscall::Dup).
 pub fn sys_dup(args: &SyscallArgs) -> Result<usize> {
     let (_, mut file) = args.get_file(0)?;
     let fd = fd_alloc(file.clone())?;
@@ -39,6 +40,7 @@ pub fn sys_dup(args: &SyscallArgs) -> Result<usize> {
     Ok(fd)
 }
 
+/// Implements [Syscall::Read](crate::syscall::Syscall::Read).
 pub fn sys_read(args: &SyscallArgs) -> Result<usize> {
     let addr = args.get_addr(1);
     let n = args.get_int(2);
@@ -46,6 +48,7 @@ pub fn sys_read(args: &SyscallArgs) -> Result<usize> {
     file.read(addr, n as usize)
 }
 
+/// Implements [Syscall::Write](crate::syscall::Syscall::Write).
 pub fn sys_write(args: &SyscallArgs) -> Result<usize> {
     let addr = args.get_addr(1);
     let n = args.get_int(2);
@@ -53,6 +56,7 @@ pub fn sys_write(args: &SyscallArgs) -> Result<usize> {
     file.write(addr, n as usize)
 }
 
+/// Implements [Syscall::Close](crate::syscall::Syscall::Close).
 pub fn sys_close(args: &SyscallArgs) -> Result<usize> {
     let (fd, mut file) = args.get_file(0)?;
 
@@ -64,6 +68,7 @@ pub fn sys_close(args: &SyscallArgs) -> Result<usize> {
     Ok(0)
 }
 
+/// Implements [Syscall::Fstat](crate::syscall::Syscall::Fstat).
 pub fn sys_fstat(args: &SyscallArgs) -> Result<usize> {
     let addr = args.get_addr(1);
     let (_, file) = args.get_file(0)?;
@@ -71,6 +76,7 @@ pub fn sys_fstat(args: &SyscallArgs) -> Result<usize> {
     Ok(0)
 }
 
+/// Implements [Syscall::Link](crate::syscall::Syscall::Link).
 pub fn sys_link(args: &SyscallArgs) -> Result<usize> {
     let old = args.fetch_string(args.get_addr(0), MAXPATH)?;
     let new = args.fetch_string(args.get_addr(1), MAXPATH)?;
@@ -128,6 +134,7 @@ pub fn sys_link(args: &SyscallArgs) -> Result<usize> {
     result
 }
 
+/// Implements [Syscall::Unlink](crate::syscall::Syscall::Unlink).
 pub fn sys_unlink(args: &SyscallArgs) -> Result<usize> {
     let path = args.fetch_string(args.get_addr(0), MAXPATH)?;
 
@@ -195,6 +202,7 @@ pub fn sys_unlink(args: &SyscallArgs) -> Result<usize> {
     Ok(0)
 }
 
+/// Implements [Syscall::Open](crate::syscall::Syscall::Open).
 pub fn sys_open(args: &SyscallArgs) -> Result<usize> {
     let o_mode = args.get_int(1) as usize;
     let path = args.fetch_string(args.get_addr(0), MAXPATH)?;
@@ -269,6 +277,7 @@ pub fn sys_open(args: &SyscallArgs) -> Result<usize> {
     Ok(fd)
 }
 
+/// Implements [Syscall::Mkdir](crate::syscall::Syscall::Mkdir).
 pub fn sys_mkdir(args: &SyscallArgs) -> Result<usize> {
     let _op = Operation::begin();
 
@@ -281,6 +290,7 @@ pub fn sys_mkdir(args: &SyscallArgs) -> Result<usize> {
     Ok(0)
 }
 
+/// Implements [Syscall::Mknod](crate::syscall::Syscall::Mknod).
 pub fn sys_mknod(args: &SyscallArgs) -> Result<usize> {
     let _op = Operation::begin();
 
@@ -295,6 +305,7 @@ pub fn sys_mknod(args: &SyscallArgs) -> Result<usize> {
     Ok(0)
 }
 
+/// Implements [Syscall::Seek](crate::syscall::Syscall::Seek).
 pub fn sys_seek(args: &SyscallArgs) -> Result<usize> {
     let (_, mut file) = args.get_file(0)?;
     let offset = args.get_int(1);
@@ -302,6 +313,7 @@ pub fn sys_seek(args: &SyscallArgs) -> Result<usize> {
     file.seek(offset, whence)
 }
 
+/// Implements [Syscall::Chdir](crate::syscall::Syscall::Chdir).
 pub fn sys_chdir(args: &SyscallArgs) -> Result<usize> {
     let (_proc, data) = current_proc_and_data_mut();
 
@@ -325,6 +337,7 @@ pub fn sys_chdir(args: &SyscallArgs) -> Result<usize> {
     Ok(0)
 }
 
+/// Implements [Syscall::Exec](crate::syscall::Syscall::Exec).
 pub fn sys_exec(args: &SyscallArgs) -> Result<usize> {
     let uargv = args.get_addr(1);
 
@@ -358,6 +371,7 @@ pub fn sys_exec(args: &SyscallArgs) -> Result<usize> {
     Ok(exec(&path, &argv)?)
 }
 
+/// Implements [Syscall::Pipe](crate::syscall::Syscall::Pipe).
 pub fn sys_pipe(args: &SyscallArgs) -> Result<usize> {
     // user pointer to array of two integers
     let fd_array = args.get_addr(0);
@@ -401,6 +415,7 @@ pub fn sys_pipe(args: &SyscallArgs) -> Result<usize> {
     Ok(0)
 }
 
+/// Implements [Syscall::Ioctl](crate::syscall::Syscall::Ioctl).
 pub fn sys_ioctl(args: &SyscallArgs) -> Result<usize> {
     let ioctl_cmd = args.get_int(1) as usize;
     let ioctl_arg = args.get_int(2) as usize;

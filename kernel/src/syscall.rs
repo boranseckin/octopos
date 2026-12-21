@@ -21,25 +21,131 @@ pub enum Syscall {
     Fork = 1,
     Exit = 2,
     Wait = 3,
+
+    /// Creates a pipe.
+    ///
+    /// - `a0`: `*mut [usize; 2]`, where the read and write descriptors are written, in that
+    ///   order.
+    ///
+    /// Returns 0. Writing to a pipe whose read ends are all closed kills the writer with
+    /// [`KillCause::BrokenPipe`](crate::proc::KillCause::BrokenPipe).
     Pipe = 4,
+
+    /// Reads from a file descriptor at its offset, which then advances.
+    ///
+    /// - `a0`: `usize`, the file descriptor.
+    /// - `a1`: `*mut u8`, the buffer.
+    /// - `a2`: `usize`, the number of bytes to read.
+    ///
+    /// Returns the number of bytes read, 0 at end of file. A pipe or the console blocks until data
+    /// arrives. Fails with `BadDescriptor` if the descriptor was not opened for reading, or is a
+    /// socket (use [`Receive`](Self::Receive)).
     Read = 5,
     Kill = 6,
+
+    /// Replaces the calling process's program with the executable at a path.
+    ///
+    /// - `a0`: `*const u8`, the path.
+    /// - `a1`: `*const *const u8`, the arguments: a null-terminated array of at most
+    ///   [`MAXARG`](crate::param::MAXARG) string pointers.
+    ///
+    /// Does not return on success; the new program starts with the argument count in `a0` and the
+    /// argument array in `a1`.
     Exec = 7,
+
+    /// Reads the metadata of an open file or device.
+    ///
+    /// - `a0`: `usize`, the file descriptor.
+    /// - `a1`: [`*mut Stat`](crate::fs::Stat), where the metadata is written.
+    ///
+    /// Returns 0. Fails with `BadDescriptor` on pipes and sockets.
     Fstat = 8,
+
+    /// Changes the calling process's working directory.
+    ///
+    /// - `a0`: `*const u8`, the path of the directory.
+    ///
+    /// Returns 0.
     Chdir = 9,
+
+    /// Duplicates a file descriptor. Both descriptors share one open file and its offset.
+    ///
+    /// - `a0`: `usize`, the file descriptor.
+    ///
+    /// Returns the new descriptor, the lowest free one.
     Dup = 10,
     Getpid = 11,
     Sbrk = 12,
     Sleep = 13,
     Uptime = 14,
+
+    /// Opens a file or device.
+    ///
+    /// - `a0`: `*const u8`, the path.
+    /// - `a1`: `usize`, [`OpenFlag`](crate::file::OpenFlag) bits.
+    ///
+    /// Returns the new descriptor, the lowest free one. A directory can only be opened read-only;
+    /// otherwise it fails with `IsDirectory`.
     Open = 15,
+
+    /// Writes to a file descriptor at its offset, which then advances.
+    ///
+    /// - `a0`: `usize`, the file descriptor.
+    /// - `a1`: `*const u8`, the data.
+    /// - `a2`: `usize`, the number of bytes to write.
+    ///
+    /// Returns the number of bytes written; a file is written whole or the call fails. Fails with
+    /// `BadDescriptor` if the descriptor was not opened for writing, or is a socket (use
+    /// [`Send`](Self::Send)).
     Write = 16,
+
+    /// Creates a device file.
+    ///
+    /// - `a0`: `*const u8`, the path.
+    /// - `a1`: `u16`, the major device number, such as [`CONSOLE`](crate::file::CONSOLE).
+    /// - `a2`: `u16`, the minor device number.
+    ///
+    /// Returns 0.
     Mknod = 17,
+
+    /// Removes a directory entry. The inode is freed once it has no links and no open files.
+    ///
+    /// - `a0`: `*const u8`, the path.
+    ///
+    /// Returns 0. A directory must be empty; `.` and `..` cannot be removed (`InvalidArgument`).
     Unlink = 18,
+
+    /// Creates a new name for an existing file.
+    ///
+    /// - `a0`: `*const u8`, the existing path.
+    /// - `a1`: `*const u8`, the new path, on the same device.
+    ///
+    /// Returns 0. Directories cannot be linked (`NotPermitted`).
     Link = 19,
+
+    /// Creates a directory.
+    ///
+    /// - `a0`: `*const u8`, the path.
+    ///
+    /// Returns 0.
     Mkdir = 20,
+
+    /// Closes a file descriptor. The open file is released when its last descriptor closes.
+    ///
+    /// - `a0`: `usize`, the file descriptor.
+    ///
+    /// Returns 0.
     Close = 21,
     Poweroff = 22,
+
+    /// Sends a device-specific command to a file descriptor.
+    ///
+    /// - `a0`: `usize`, the file descriptor of the console or a socket.
+    /// - `a1`: `usize`, the [`Ioctl`](crate::file::Ioctl) command.
+    /// - `a2`: `usize`, the command's argument.
+    ///
+    /// Returns the command's result. Fails with `NotImplemented` for a command the device does not
+    /// support.
     Ioctl = 23,
 
     /// Opens a socket bound to a local address.
@@ -98,6 +204,15 @@ pub enum Syscall {
     Route = 29,
     Reboot = 30,
     Proc = 31,
+
+    /// Moves the offset of an open file.
+    ///
+    /// - `a0`: `usize`, the file descriptor.
+    /// - `a1`: `isize`, the offset, relative to `a2`.
+    /// - `a2`: [`Whence`](crate::file::Whence), where `a1` is measured from.
+    ///
+    /// Returns the new offset. Only regular files and directories can seek; others fail with
+    /// `InvalidSeek`. The offset cannot move past the end of the file (`InvalidArgument`).
     Seek = 32,
 }
 
