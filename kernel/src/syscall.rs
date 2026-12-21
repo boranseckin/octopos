@@ -8,11 +8,157 @@ use crate::file::File;
 use crate::fs::FsError;
 use crate::net::NetError;
 use crate::param::NOFILE;
-use crate::proc::{Proc, ProcError, TrapFrame, current_proc, current_proc_and_data_mut};
+use crate::proc::{current_proc, current_proc_and_data_mut, Proc, ProcError, TrapFrame};
 use crate::sysfile::*;
 use crate::sysnet::*;
 use crate::sysproc::*;
-use crate::vm::{VA, VmError};
+use crate::vm::{VmError, VA};
+
+/// System call numbers
+#[repr(usize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Syscall {
+    Fork = 1,
+    Exit = 2,
+    Wait = 3,
+    Pipe = 4,
+    Read = 5,
+    Kill = 6,
+    Exec = 7,
+    Fstat = 8,
+    Chdir = 9,
+    Dup = 10,
+    Getpid = 11,
+    Sbrk = 12,
+    Sleep = 13,
+    Uptime = 14,
+    Open = 15,
+    Write = 16,
+    Mknod = 17,
+    Unlink = 18,
+    Link = 19,
+    Mkdir = 20,
+    Close = 21,
+    Poweroff = 22,
+    Ioctl = 23,
+    Socket = 24,
+    Send = 25,
+    Receive = 26,
+    Random = 27,
+    Interface = 28,
+    Route = 29,
+    Reboot = 30,
+    Proc = 31,
+    Seek = 32,
+}
+
+impl TryFrom<usize> for Syscall {
+    type Error = SysError;
+
+    fn try_from(value: usize) -> core::result::Result<Self, Self::Error> {
+        match value {
+            1 => Ok(Syscall::Fork),
+            2 => Ok(Syscall::Exit),
+            3 => Ok(Syscall::Wait),
+            4 => Ok(Syscall::Pipe),
+            5 => Ok(Syscall::Read),
+            6 => Ok(Syscall::Kill),
+            7 => Ok(Syscall::Exec),
+            8 => Ok(Syscall::Fstat),
+            9 => Ok(Syscall::Chdir),
+            10 => Ok(Syscall::Dup),
+            11 => Ok(Syscall::Getpid),
+            12 => Ok(Syscall::Sbrk),
+            13 => Ok(Syscall::Sleep),
+            14 => Ok(Syscall::Uptime),
+            15 => Ok(Syscall::Open),
+            16 => Ok(Syscall::Write),
+            17 => Ok(Syscall::Mknod),
+            18 => Ok(Syscall::Unlink),
+            19 => Ok(Syscall::Link),
+            20 => Ok(Syscall::Mkdir),
+            21 => Ok(Syscall::Close),
+            22 => Ok(Syscall::Poweroff),
+            23 => Ok(Syscall::Ioctl),
+            24 => Ok(Syscall::Socket),
+            25 => Ok(Syscall::Send),
+            26 => Ok(Syscall::Receive),
+            27 => Ok(Syscall::Random),
+            28 => Ok(Syscall::Interface),
+            29 => Ok(Syscall::Route),
+            30 => Ok(Syscall::Reboot),
+            31 => Ok(Syscall::Proc),
+            32 => Ok(Syscall::Seek),
+            _ => Err(SysError::NotImplemented),
+        }
+    }
+}
+
+/// Handle a system call.
+///
+/// # Safety
+/// Called from `usertrap` in `trap.rs`.
+#[unsafe(no_mangle)]
+pub unsafe fn syscall(trapframe: &mut TrapFrame) {
+    let proc = current_proc();
+    let args = SyscallArgs::new(trapframe, proc);
+
+    let result = match Syscall::try_from(trapframe.a7) {
+        Ok(syscall) => match syscall {
+            Syscall::Fork => sys_fork(&args),
+            Syscall::Exit => sys_exit(&args),
+            Syscall::Wait => sys_wait(&args),
+            Syscall::Pipe => sys_pipe(&args),
+            Syscall::Read => sys_read(&args),
+            Syscall::Kill => sys_kill(&args),
+            Syscall::Exec => sys_exec(&args),
+            Syscall::Fstat => sys_fstat(&args),
+            Syscall::Chdir => sys_chdir(&args),
+            Syscall::Dup => sys_dup(&args),
+            Syscall::Getpid => sys_getpid(&args),
+            Syscall::Sbrk => sys_sbrk(&args),
+            Syscall::Sleep => sys_sleep(&args),
+            Syscall::Uptime => sys_uptime(&args),
+            Syscall::Open => sys_open(&args),
+            Syscall::Write => sys_write(&args),
+            Syscall::Mknod => sys_mknod(&args),
+            Syscall::Unlink => sys_unlink(&args),
+            Syscall::Link => sys_link(&args),
+            Syscall::Mkdir => sys_mkdir(&args),
+            Syscall::Close => sys_close(&args),
+            Syscall::Poweroff => sys_poweroff(&args),
+            Syscall::Ioctl => sys_ioctl(&args),
+            Syscall::Socket => sys_socket(&args),
+            Syscall::Send => sys_send(&args),
+            Syscall::Receive => sys_receive(&args),
+            Syscall::Random => sys_random(&args),
+            Syscall::Interface => sys_interface(&args),
+            Syscall::Route => sys_route(&args),
+            Syscall::Reboot => sys_reboot(&args),
+            Syscall::Proc => sys_proc(&args),
+            Syscall::Seek => sys_seek(&args),
+        },
+        Err(e) => Err(Traced::from(e)),
+    };
+
+    trapframe.a0 = match result {
+        Ok(v) => v,
+        Err(error) => {
+            let (pid, name) = {
+                let inner = proc.inner.lock();
+                (inner.pid, inner.name)
+            };
+            report!(
+                error,
+                "syscall {} from proc {} ({})",
+                trapframe.a7,
+                pid,
+                name
+            );
+            (-(error.as_code() as isize)) as usize
+        }
+    };
+}
 
 /// Syscall error codes using POSIX-standard numeric values.
 ///
@@ -329,150 +475,4 @@ impl<'a> SyscallArgs<'a> {
 
         Ok(result)
     }
-}
-
-/// System call numbers
-#[repr(usize)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Syscall {
-    Fork = 1,
-    Exit = 2,
-    Wait = 3,
-    Pipe = 4,
-    Read = 5,
-    Kill = 6,
-    Exec = 7,
-    Fstat = 8,
-    Chdir = 9,
-    Dup = 10,
-    Getpid = 11,
-    Sbrk = 12,
-    Sleep = 13,
-    Uptime = 14,
-    Open = 15,
-    Write = 16,
-    Mknod = 17,
-    Unlink = 18,
-    Link = 19,
-    Mkdir = 20,
-    Close = 21,
-    Poweroff = 22,
-    Ioctl = 23,
-    Socket = 24,
-    Send = 25,
-    Receive = 26,
-    Random = 27,
-    Interface = 28,
-    Route = 29,
-    Reboot = 30,
-    Proc = 31,
-    Seek = 32,
-}
-
-impl TryFrom<usize> for Syscall {
-    type Error = SysError;
-
-    fn try_from(value: usize) -> core::result::Result<Self, Self::Error> {
-        match value {
-            1 => Ok(Syscall::Fork),
-            2 => Ok(Syscall::Exit),
-            3 => Ok(Syscall::Wait),
-            4 => Ok(Syscall::Pipe),
-            5 => Ok(Syscall::Read),
-            6 => Ok(Syscall::Kill),
-            7 => Ok(Syscall::Exec),
-            8 => Ok(Syscall::Fstat),
-            9 => Ok(Syscall::Chdir),
-            10 => Ok(Syscall::Dup),
-            11 => Ok(Syscall::Getpid),
-            12 => Ok(Syscall::Sbrk),
-            13 => Ok(Syscall::Sleep),
-            14 => Ok(Syscall::Uptime),
-            15 => Ok(Syscall::Open),
-            16 => Ok(Syscall::Write),
-            17 => Ok(Syscall::Mknod),
-            18 => Ok(Syscall::Unlink),
-            19 => Ok(Syscall::Link),
-            20 => Ok(Syscall::Mkdir),
-            21 => Ok(Syscall::Close),
-            22 => Ok(Syscall::Poweroff),
-            23 => Ok(Syscall::Ioctl),
-            24 => Ok(Syscall::Socket),
-            25 => Ok(Syscall::Send),
-            26 => Ok(Syscall::Receive),
-            27 => Ok(Syscall::Random),
-            28 => Ok(Syscall::Interface),
-            29 => Ok(Syscall::Route),
-            30 => Ok(Syscall::Reboot),
-            31 => Ok(Syscall::Proc),
-            32 => Ok(Syscall::Seek),
-            _ => Err(SysError::NotImplemented),
-        }
-    }
-}
-
-/// Handle a system call.
-///
-/// # Safety
-/// Called from `usertrap` in `trap.rs`.
-#[unsafe(no_mangle)]
-pub unsafe fn syscall(trapframe: &mut TrapFrame) {
-    let proc = current_proc();
-    let args = SyscallArgs::new(trapframe, proc);
-
-    let result = match Syscall::try_from(trapframe.a7) {
-        Ok(syscall) => match syscall {
-            Syscall::Fork => sys_fork(&args),
-            Syscall::Exit => sys_exit(&args),
-            Syscall::Wait => sys_wait(&args),
-            Syscall::Pipe => sys_pipe(&args),
-            Syscall::Read => sys_read(&args),
-            Syscall::Kill => sys_kill(&args),
-            Syscall::Exec => sys_exec(&args),
-            Syscall::Fstat => sys_fstat(&args),
-            Syscall::Chdir => sys_chdir(&args),
-            Syscall::Dup => sys_dup(&args),
-            Syscall::Getpid => sys_getpid(&args),
-            Syscall::Sbrk => sys_sbrk(&args),
-            Syscall::Sleep => sys_sleep(&args),
-            Syscall::Uptime => sys_uptime(&args),
-            Syscall::Open => sys_open(&args),
-            Syscall::Write => sys_write(&args),
-            Syscall::Mknod => sys_mknod(&args),
-            Syscall::Unlink => sys_unlink(&args),
-            Syscall::Link => sys_link(&args),
-            Syscall::Mkdir => sys_mkdir(&args),
-            Syscall::Close => sys_close(&args),
-            Syscall::Poweroff => sys_poweroff(&args),
-            Syscall::Ioctl => sys_ioctl(&args),
-            Syscall::Socket => sys_socket(&args),
-            Syscall::Send => sys_send(&args),
-            Syscall::Receive => sys_receive(&args),
-            Syscall::Random => sys_random(&args),
-            Syscall::Interface => sys_interface(&args),
-            Syscall::Route => sys_route(&args),
-            Syscall::Reboot => sys_reboot(&args),
-            Syscall::Proc => sys_proc(&args),
-            Syscall::Seek => sys_seek(&args),
-        },
-        Err(e) => Err(Traced::from(e)),
-    };
-
-    trapframe.a0 = match result {
-        Ok(v) => v,
-        Err(error) => {
-            let (pid, name) = {
-                let inner = proc.inner.lock();
-                (inner.pid, inner.name)
-            };
-            report!(
-                error,
-                "syscall {} from proc {} ({})",
-                trapframe.a7,
-                pid,
-                name
-            );
-            (-(error.as_code() as isize)) as usize
-        }
-    };
 }
