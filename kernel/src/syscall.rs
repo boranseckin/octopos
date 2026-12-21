@@ -8,11 +8,11 @@ use crate::file::File;
 use crate::fs::FsError;
 use crate::net::NetError;
 use crate::param::NOFILE;
-use crate::proc::{current_proc, current_proc_and_data_mut, Proc, ProcError, TrapFrame};
+use crate::proc::{Proc, ProcError, TrapFrame, current_proc, current_proc_and_data_mut};
 use crate::sysfile::*;
 use crate::sysnet::*;
 use crate::sysproc::*;
-use crate::vm::{VmError, VA};
+use crate::vm::{VA, VmError};
 
 /// System call numbers
 #[repr(usize)]
@@ -41,11 +41,60 @@ pub enum Syscall {
     Close = 21,
     Poweroff = 22,
     Ioctl = 23,
+
+    /// Opens a socket bound to a local address.
+    ///
+    /// - `a0`: [`SocketType`](crate::net::socket::SocketType)
+    /// - `a1`: [`*const RawSockAddr`](crate::net::socket::RawSockAddr), the local address; port 0
+    ///   picks an ephemeral port.
+    ///
+    /// Returns the new file descriptor. Fails with `AddressInUse` if the port is bound or no
+    /// ephemeral port is free.
     Socket = 24,
+
+    /// Sends one packet on a socket.
+    ///
+    /// - `a0`: `usize`, the socket's file descriptor.
+    /// - `a1`: `*const u8`, the payload; its format and size limit depend on the
+    ///   [`SocketType`](crate::net::socket::SocketType).
+    /// - `a2`: `usize`, the payload length in bytes.
+    /// - `a3`: [`*const RawSockAddr`](crate::net::socket::RawSockAddr), the destination address.
+    ///
+    /// Returns `a2`; a packet is sent whole or not at all.
     Send = 25,
+
+    /// Receives one packet from a socket, blocking until one arrives.
+    ///
+    /// - `a0`: `usize`, the socket's file descriptor.
+    /// - `a1`: `*mut u8`, the buffer for the payload.
+    /// - `a2`: `usize`, the buffer's capacity in bytes.
+    /// - `a3`: [`*mut RawSockAddr`](crate::net::socket::RawSockAddr), where the source address
+    ///   is written.
+    ///
+    /// Returns the packet's full length; a value greater than `a2` means it was truncated. Fails
+    /// with `TimedOut` if a receive timeout is set
+    /// ([`SOCKET_SET_RECV_TIMEOUT`](crate::file::Ioctl::SOCKET_SET_RECV_TIMEOUT)) and expires.
     Receive = 26,
     Random = 27,
+
+    /// Reads or configures a network interface.
+    ///
+    /// - `a0`: [`InterfaceOp`], the operation.
+    /// - `a1`: [`*mut RawInterface`](crate::net::interface::RawInterface), read or written
+    ///   depending on the operation.
+    /// - `a2`: `usize`, an operation-specific argument.
+    ///
+    /// Returns 0.
     Interface = 28,
+
+    /// Reads or modifies the routing table.
+    ///
+    /// - `a0`: [`RouteOp`], the operation.
+    /// - `a1`: [`*mut RawRoute`](crate::net::route::RawRoute), read or written depending on the
+    ///   operation.
+    /// - `a2`: `usize`, an operation-specific argument.
+    ///
+    /// Returns 0.
     Route = 29,
     Reboot = 30,
     Proc = 31,

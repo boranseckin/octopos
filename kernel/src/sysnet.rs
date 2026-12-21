@@ -19,24 +19,7 @@ fn file_socket(file: &File) -> Result<Socket> {
     Ok(socket.clone())
 }
 
-/// Opens a new socket and returns a file descriptor for it.
-///
-/// # Arguments
-///
-/// - `a0` (`SocketType`): type of socket.
-/// - `a1` (`*const RawSockAddr`): address of socket.
-///
-/// # Returns
-///
-/// `Ok(fd)`: file descriptor for the newly opened socket.
-///
-/// # Errors
-///
-/// - `InvalidArgument`: the socket type or the address family is wrong.
-/// - `AlreadyExists`: the requested port is already bound by another socket.
-/// - `ResourceUnavailable`: no free ephemeral ports (only when `a1 == null`).
-/// - `FileTableFull`: the system-wide file or socket table is full.
-/// - `TooManyFiles`: the calling process has no free file descriptor slots.
+/// Implements [Syscall::Socket](crate::syscall::Syscall::Socket).
 pub fn sys_socket(args: &SyscallArgs) -> Result<usize> {
     let Ok(socket_type) = usize::try_from(args.get_int(0)) else {
         err!(SysError::InvalidArgument)
@@ -104,29 +87,7 @@ pub fn sys_socket(args: &SyscallArgs) -> Result<usize> {
     Ok(fd)
 }
 
-/// Sends a packet on the socket.
-///
-/// # Arguments
-///
-/// - `a0` (`Fd`): socket file descriptor.
-/// - `a1` (`*const u8`): pointer to the payload buffer.
-/// - `a2` (`usize`): payload length in bytes.
-/// - `a3` (`*const RawSockAddr`): pointer to the destination socket address.
-///
-/// # Returns
-///
-/// `Ok(n)`: number of bytes sent, equal to the payload length.
-///
-/// # Errors
-///
-/// - `MessageTooLarge`: payload length exceeds limit.
-/// - `InvalidArgument`: `a0` is not a socket file descriptor, or `a4` does not fit in a `u16`.
-/// - `BadDescriptor`: `a0` is not a valid open file descriptor.
-/// - `BadAddress`: `a1` or `a3` is not a valid user-space pointer.
-/// - `NotPermitted`: no network interface is configured.
-/// - `NoEntry`: no route to the destination address.
-/// - `ResourceUnavailable`: the outgoing packet queue or the transmit ring is full.
-/// - `IoError`: the network interface failed to transmit the packet.
+/// Implements [Syscall::Send](crate::syscall::Syscall::Send).
 pub fn sys_send(args: &SyscallArgs) -> Result<usize> {
     let (_, file) = args.get_file(0)?;
     let buf_addr = args.get_addr(1);
@@ -149,29 +110,7 @@ pub fn sys_send(args: &SyscallArgs) -> Result<usize> {
     Ok(buf_len)
 }
 
-/// Receives a packet from the socket, blocking until one arrives.
-///
-/// # Arguments
-///
-/// - `a0` (`Fd`): socket file descriptor.
-/// - `a1` (`*mut u8`): pointer to the receive buffer.
-/// - `a2` (`usize`): receive buffer capacity in bytes. If the datagram is larger, only the first
-///   `a2` bytes are written and the rest is discarded.
-/// - `a3` (`*mut RawSockAddr`): pointer to a source socket address.
-///
-/// # Returns
-///
-/// `Ok(n)`: total number of bytes received. At most `a2` bytes are written, so `n > a2` means
-/// it was truncated.
-///
-/// # Errors
-///
-/// - `InvalidArgument`: `a0` is not a socket file descriptor.
-/// - `BadDescriptor`: `a0` is not a valid open file descriptor, or the socket was closed while
-///   waiting for a datagram.
-/// - `BadAddress`: one of the output pointers (`a1`, `a3`, `a4`) is not a valid user-space
-///   pointer.
-/// - `Interrupted`: the calling process was killed while waiting for a datagram.
+/// Implements [Syscall::Receive](crate::syscall::Syscall::Receive).
 pub fn sys_receive(args: &SyscallArgs) -> Result<usize> {
     let (_, file) = args.get_file(0)?;
     let buf_addr = args.get_addr(1);
@@ -191,9 +130,17 @@ pub fn sys_receive(args: &SyscallArgs) -> Result<usize> {
     Ok(recv_len)
 }
 
+/// Operations of [`Syscall::Interface`](crate::syscall::Syscall::Interface).
 #[repr(usize)]
 pub enum InterfaceOp {
+    /// Writes the interface at index `a2` into `a1`. Indices start at 0 and are contiguous;
+    /// iterate until `NoEntry`. The table may change between calls, so a listing can skip or
+    /// repeat an entry.
     Get = 1,
+
+    /// Sets the IPv4 address of interface `id` to `addr`/`prefix_len`, read from `a1`. The
+    /// kernel replaces its own routes for the interface. An `addr` of 0.0.0.0 clears the address
+    /// and removes every route on the interface.
     SetIpv4 = 2,
 }
 
@@ -209,23 +156,7 @@ impl TryFrom<usize> for InterfaceOp {
     }
 }
 
-/// Reads or configures a network interface.
-///
-/// # Arguments
-///
-/// - `a0` (`InterfaceOp`): operation to perform.
-/// - `a1` (`*mut RawInterface`): pointer to the interface struct. Its direction depends on the
-///   operation.
-/// - `a2` (`usize`): operation-specific argument.
-///
-/// # Operations
-///
-/// - `Get`: writes the interface at index `a2` into `a1`. Indices start at 0 and are contiguous;
-///   iterate until `NoEntry`. The table may change between calls, so a listing can skip or
-///   repeat an entry.
-/// - `SetIpv4`: reads `id`, `addr` and `prefix_len` from `a1` and sets that interface's address.
-///   The kernel replaces its own routes for the interface. An `addr` of 0.0.0.0 clears the address
-///   and removes every route on the interface. The other fields of `a1` are ignored, as is `a2`.
+/// Implements [Syscall::Interface](crate::syscall::Syscall::Interface).
 pub fn sys_interface(args: &SyscallArgs) -> Result<usize> {
     let op = InterfaceOp::try_from(args.get_int(0) as usize)?;
     let raw_interface_va = args.get_addr(1);
@@ -259,10 +190,25 @@ pub fn sys_interface(args: &SyscallArgs) -> Result<usize> {
     Ok(0)
 }
 
+/// Operations of [`Syscall::Route`](crate::syscall::Syscall::Route).
+///
+/// A route's key is its destination, prefix length, gateway and interface. In [`RawRoute`], a
+/// `gateway` or `pref_src` of 0.0.0.0 means none. User space owns `Dhcp` and `Static` routes; the
+/// kernel owns the others and updates them when interface addresses change.
 #[repr(usize)]
 pub enum RouteOp {
+    /// Writes the route at index `a2` into `a1`. Indices start at 0, are contiguous and follow
+    /// priority, highest first; iterate until `NoEntry`. The table may change between calls, so a
+    /// listing can skip or repeat an entry.
     Get = 1,
+
+    /// Adds the route read from `a1`. With [`RouteFlag::ROUTE_REPLACE`] in `a2`, a route with the
+    /// same key is overwritten instead of failing with `AlreadyExists`. Adding a kernel-owned or
+    /// non-unicast route fails with `NotPermitted`.
     Add = 2,
+
+    /// Removes the user-owned route with the same key as the one read from `a1`. Other routes on
+    /// the interface that `Add` would now reject are removed too.
     Remove = 3,
 }
 
@@ -279,37 +225,17 @@ impl TryFrom<usize> for RouteOp {
     }
 }
 
+/// Flags for [`RouteOp::Add`].
 pub struct RouteFlag;
 
 impl RouteFlag {
+    /// Overwrite an existing route with the same key.
     pub const ROUTE_REPLACE: usize = 1;
 
     const ALL: usize = Self::ROUTE_REPLACE;
 }
 
-/// Reads or modifies the routing table.
-///
-/// # Arguments
-///
-/// - `a0` (`RouteOp`): operation to perform.
-/// - `a1` (`*mut RawRoute`): pointer to the route struct. Its direction depends on the operation.
-/// - `a2` (`usize`): operation-specific argument.
-///
-/// # Operations
-///
-/// - `Get`: writes the route at index `a2` into `a1`. Indices start at 0 and are contiguous;
-///   iterate until `NoEntry`. Routes are ordered by priority where the lowest index is the highest
-///   priority. The table may change between calls, so a listing can skip or repeat an entry.
-/// - `Add`: reads a route from `a1` and adds it. `a2` holds `RouteFlag` bits. With
-///   `ROUTE_REPLACE`, an existing route with the same key is overwritten instead of rejected.
-/// - `Remove`: reads a route from `a1` and removes the stored route with the same key. Fields
-///   outside the key are ignored. `a2` is ignored.
-///
-/// A route's key is its destination, prefix length, gateway and interface. In `RawRoute`, a
-/// `gateway` or `pref_src` of 0.0.0.0 means `None`.
-///
-/// Only routes owned by `Dhcp` or `Static` can be added or removed. `Kernel` routes and `Local`
-/// routes are created and removed by the kernel when interface addresses change.
+/// Implements [Syscall::Route](crate::syscall::Syscall::Route).
 pub fn sys_route(args: &SyscallArgs) -> Result<usize> {
     let op = RouteOp::try_from(args.get_int(0) as usize)?;
     let raw_route_va = args.get_addr(1);
