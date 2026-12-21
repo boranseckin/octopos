@@ -18,8 +18,25 @@ use crate::vm::{VA, VmError};
 #[repr(usize)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Syscall {
+    /// Creates a child process with a copy of the caller's memory and open files.
+    ///
+    /// Returns the child's pid in the parent and 0 in the child.
     Fork = 1,
+
+    /// Terminates the calling process.
+    ///
+    /// - `a0`: `u8`, the exit code; higher bits are dropped.
+    ///
+    /// Does not return. The parent reads the code with [`Wait`](Self::Wait).
     Exit = 2,
+
+    /// Waits for a child process to exit and reaps it.
+    ///
+    /// - `a0`: `*mut u32`, where the child's [`ExitStatus`](crate::proc::ExitStatus) is written,
+    ///   or null to discard it.
+    ///
+    /// Returns the child's pid. Blocks until a child exits; fails with `NoChildren` if the caller
+    /// has none.
     Wait = 3,
 
     /// Creates a pipe.
@@ -41,6 +58,14 @@ pub enum Syscall {
     /// arrives. Fails with `BadDescriptor` if the descriptor was not opened for reading, or is a
     /// socket (use [`Receive`](Self::Receive)).
     Read = 5,
+
+    /// Kills a process, which exits on its next return to user space.
+    ///
+    /// - `a0`: `usize`, the pid.
+    /// - `a1`: `u8`, the [`KillCause`](crate::proc::KillCause) reported by `Wait`.
+    ///
+    /// Returns 0. Only the first cause recorded counts; killing a process again succeeds without
+    /// changing it. Kernel threads cannot be killed (`NotPermitted`).
     Kill = 6,
 
     /// Replaces the calling process's program with the executable at a path.
@@ -74,9 +99,28 @@ pub enum Syscall {
     ///
     /// Returns the new descriptor, the lowest free one.
     Dup = 10,
+
+    /// Returns the calling process's pid.
     Getpid = 11,
+
+    /// Grows or shrinks the calling process's heap.
+    ///
+    /// - `a0`: `isize`, the change in bytes.
+    ///
+    /// Returns the previous end of the heap. Growth is lazy: pages are allocated when first
+    /// touched, so running out of memory kills the process with a fault instead of failing here.
     Sbrk = 12,
+
+    /// Sleeps for a number of clock ticks.
+    ///
+    /// - `a0`: `isize`, the number of ticks; [`TICKS_PER_SEC`](crate::param::TICKS_PER_SEC) per
+    ///   second. Negative values sleep for 0 ticks.
+    ///
+    /// Returns 0.
     Sleep = 13,
+
+    /// Returns the number of clock ticks since boot; [`TICKS_PER_SEC`](crate::param::TICKS_PER_SEC)
+    /// per second.
     Uptime = 14,
 
     /// Opens a file or device.
@@ -136,6 +180,12 @@ pub enum Syscall {
     ///
     /// Returns 0.
     Close = 21,
+
+    /// Powers off the machine. QEMU exits with status `a0`.
+    ///
+    /// - `a0`: `u32`, the exit status; 0 means success.
+    ///
+    /// Does not return.
     Poweroff = 22,
 
     /// Sends a device-specific command to a file descriptor.
@@ -181,6 +231,13 @@ pub enum Syscall {
     /// with `TimedOut` if a receive timeout is set
     /// ([`SOCKET_SET_RECV_TIMEOUT`](crate::file::Ioctl::SOCKET_SET_RECV_TIMEOUT)) and expires.
     Receive = 26,
+
+    /// Fills a buffer with random bytes. The generator is not cryptographically secure.
+    ///
+    /// - `a0`: `*mut u8`, the buffer.
+    /// - `a1`: `usize`, the number of bytes.
+    ///
+    /// Returns 0.
     Random = 27,
 
     /// Reads or configures a network interface.
@@ -202,7 +259,20 @@ pub enum Syscall {
     ///
     /// Returns 0.
     Route = 29,
+
+    /// Reboots the machine.
+    ///
+    /// Does not return.
     Reboot = 30,
+
+    /// Reads the process table.
+    ///
+    /// - `a0`: [`ProcOp`], the operation.
+    /// - `a1`: [`*mut RawProc`](crate::proc::RawProc), read or written depending on the
+    ///   operation.
+    /// - `a2`: `usize`, an operation-specific argument.
+    ///
+    /// Returns 0.
     Proc = 31,
 
     /// Moves the offset of an open file.

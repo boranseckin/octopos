@@ -8,8 +8,12 @@ use crate::rng::rand_bytes;
 use crate::syscall::{Result, SysError, SyscallArgs};
 use crate::trap::TICKS;
 
+/// Operations of [`Syscall::Proc`](crate::syscall::Syscall::Proc).
 #[repr(usize)]
 pub enum ProcOp {
+    /// Writes the process table slot at index `a2` into `a1`. Indices run from 0 to `NoEntry`;
+    /// an unused slot is written zeroed, with state `Unused`. The table may change between calls,
+    /// so a listing can skip or repeat a process.
     Get = 1,
 }
 
@@ -24,19 +28,7 @@ impl TryFrom<usize> for ProcOp {
     }
 }
 
-/// Reads or modifies a process.
-///
-/// # Arguments
-///
-/// - `a0` (`ProcOp`): operation to perform.
-/// - `a1` (`*mut RawProc`): pointer to the proc struct.
-/// - `a2` (`usize`): operation-specific argument.
-///
-/// # Operations
-///
-/// - `Get`: writes the proc at index `a2` into `a1`. Indices start at 0 and are contiguous;
-///   returns `NoEntry` when `a2` >= `NPROC`. The table may change between calls, so a listing can
-///   skip or repeat an entry.
+/// Implements [Syscall::Proc](crate::syscall::Syscall::Proc).
 pub fn sys_proc(args: &SyscallArgs) -> Result<usize> {
     let op = ProcOp::try_from(args.get_int(0) as usize)?;
     let raw_proc_va = args.get_addr(1);
@@ -63,26 +55,31 @@ pub fn sys_proc(args: &SyscallArgs) -> Result<usize> {
     Ok(0)
 }
 
+/// Implements [Syscall::Exit](crate::syscall::Syscall::Exit).
 pub fn sys_exit(args: &SyscallArgs) -> ! {
     let n = args.get_int(0);
     // use lowest byte for exit status
     proc::exit(ExitStatus::Exited(n as u8));
 }
 
+/// Implements [Syscall::Getpid](crate::syscall::Syscall::Getpid).
 pub fn sys_getpid(args: &SyscallArgs) -> Result<usize> {
     let pid = args.proc().inner.lock().pid;
     Ok(*pid)
 }
 
+/// Implements [Syscall::Fork](crate::syscall::Syscall::Fork).
 pub fn sys_fork(_args: &SyscallArgs) -> Result<usize> {
     Ok(*proc::fork()?)
 }
 
+/// Implements [Syscall::Wait](crate::syscall::Syscall::Wait).
 pub fn sys_wait(args: &SyscallArgs) -> Result<usize> {
     let addr = args.get_addr(0);
     Ok(*proc::wait(addr)?)
 }
 
+/// Implements [Syscall::Sbrk](crate::syscall::Syscall::Sbrk).
 pub fn sys_sbrk(args: &SyscallArgs) -> Result<usize> {
     let size = args.get_int(0);
     let addr = args.proc().size.load(Ordering::Relaxed);
@@ -91,6 +88,7 @@ pub fn sys_sbrk(args: &SyscallArgs) -> Result<usize> {
     Ok(addr)
 }
 
+/// Implements [Syscall::Sleep](crate::syscall::Syscall::Sleep).
 pub fn sys_sleep(args: &SyscallArgs) -> Result<usize> {
     let duration = args.get_int(0).max(0) as usize;
 
@@ -108,16 +106,7 @@ pub fn sys_sleep(args: &SyscallArgs) -> Result<usize> {
     Ok(0)
 }
 
-/// Kills the process with pid with a cause.
-///
-/// # Arguments
-/// - `a0` (`Pid`): pid of the process.
-/// - `a1` (`u8`): cause of the kill.
-///
-/// # Errors
-/// - `InvalidArgument`: the cause is not a `KillCause` number.
-/// - `NoProcess`: the pid does not belong to an alive process.
-/// - `NotPermitted`: the process belongs to the kernel.
+/// Implements [Syscall::Kill](crate::syscall::Syscall::Kill).
 pub fn sys_kill(args: &SyscallArgs) -> Result<usize> {
     // validate cause before pid.
     let cause =
@@ -129,6 +118,7 @@ pub fn sys_kill(args: &SyscallArgs) -> Result<usize> {
     Ok(0)
 }
 
+/// Implements [Syscall::Uptime](crate::syscall::Syscall::Uptime).
 pub fn sys_uptime(_args: &SyscallArgs) -> Result<usize> {
     let ticks = *TICKS.lock();
     Ok(ticks)
@@ -136,6 +126,7 @@ pub fn sys_uptime(_args: &SyscallArgs) -> Result<usize> {
 
 const RANDOM_CHUNK: usize = 256;
 
+/// Implements [Syscall::Random](crate::syscall::Syscall::Random).
 pub fn sys_random(args: &SyscallArgs) -> Result<usize> {
     let dest = args.get_addr(0);
     let len = args.get_int(1) as usize;
@@ -152,6 +143,7 @@ pub fn sys_random(args: &SyscallArgs) -> Result<usize> {
     Ok(0)
 }
 
+/// Implements [Syscall::Poweroff](crate::syscall::Syscall::Poweroff).
 pub fn sys_poweroff(args: &SyscallArgs) -> ! {
     let code = match args.get_int(0) as u32 {
         0 => 0x5555,
@@ -165,6 +157,7 @@ pub fn sys_poweroff(args: &SyscallArgs) -> ! {
     unreachable!("poweroff failed");
 }
 
+/// Implements [Syscall::Reboot](crate::syscall::Syscall::Reboot).
 pub fn sys_reboot(_args: &SyscallArgs) -> ! {
     println!("! rebooting...");
 

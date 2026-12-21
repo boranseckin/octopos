@@ -589,6 +589,9 @@ impl core::fmt::Display for KillCause {
 }
 
 /// How a process exited, as reported by `wait`.
+///
+/// On the wire, it is packed in a `u32`:
+/// Bits 0–6 hold the kill cause, bits 8–15 hold the exit code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExitStatus {
     Exited(u8),
@@ -601,9 +604,6 @@ impl Default for ExitStatus {
     }
 }
 
-/// Wire encoding.
-/// 0..7: kill cause
-/// 8..16: exit code
 impl From<ExitStatus> for u32 {
     fn from(value: ExitStatus) -> Self {
         match value {
