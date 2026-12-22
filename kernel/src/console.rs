@@ -257,7 +257,7 @@ impl Console {
 
                 Ok(0)
             }
-            _ => err!(SysError::InvalidArgument),
+            _ => err!(SysError::NotImplemented),
         }
     }
 }
