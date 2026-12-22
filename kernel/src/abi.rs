@@ -21,12 +21,12 @@
 //!
 //! # Common arguments
 //!
-//! These rules apply to every syscall, so only documented here once:
+//! These rules apply to every syscall, so they are documented only here:
 //! - **Pointers** are user virtual addresses. A pointer the kernel cannot read or write fails with
 //!   `BadAddress`. Wire structs are copied whole, so the entire struct must be mapped.
 //! - **File descriptors** index the calling process's file table. A negative descriptor, one at or
 //!   above [`NOFILE`], or a closed slot fails with `BadDescriptor`.
-//! - **Strings** such as paths are null-terminated and at most [`MAXPATH`] bytes long.
+//! - **Strings** are null-terminated. Paths are at most [`MAXPATH`] bytes long.
 //!
 //! # Blocking
 //!

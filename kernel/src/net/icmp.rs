@@ -11,6 +11,8 @@ use crate::spinlock::SpinLock;
 const EPHEMERAL_IDENT_START: u16 = 1;
 const EPHEMERAL_IDENT_END: u16 = u16::MAX;
 
+/// Largest ICMP echo payload in bytes that fits in one unfragmented packet.
+/// Excludes the ICMP header.
 pub const MAX_ICMP_PAYLOAD: usize = MTU - Ipv4Header::SIZE - IcmpHeader::SIZE;
 
 /// Ping socket, only handles ICMP Echo.

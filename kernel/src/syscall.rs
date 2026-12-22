@@ -183,7 +183,7 @@ pub enum Syscall {
 
     /// Powers off the machine. QEMU exits with status `a0`.
     ///
-    /// - `a0`: `u32`, the exit status; 0 means success.
+    /// - `a0`: `u32`, the exit status, of which only the low 16 bits are used. 0 means success.
     ///
     /// Does not return.
     Poweroff = 22,
@@ -200,7 +200,7 @@ pub enum Syscall {
 
     /// Opens a socket bound to a local address.
     ///
-    /// - `a0`: [`SocketType`](crate::net::socket::SocketType)
+    /// - `a0`: [`SocketType`](crate::net::socket::SocketType), the socket type.
     /// - `a1`: [`*const RawSockAddr`](crate::net::socket::RawSockAddr), the local address; port 0
     ///   picks an ephemeral port.
     ///

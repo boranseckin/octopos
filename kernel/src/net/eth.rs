@@ -1,5 +1,7 @@
 use crate::net::{Be, MacAddr, NetworkHeader};
 
+/// Largest Ethernet frame in bytes.
+/// Includes header and excludes frame check sequence.
 pub const MAX_FRAME: usize = 1514;
 pub const MTU: usize = MAX_FRAME - EthernetHeader::SIZE;
 
