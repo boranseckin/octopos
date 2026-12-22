@@ -1,4 +1,4 @@
-use core::slice;
+use core::{mem, slice};
 
 use alloc::sync::Arc;
 
@@ -40,6 +40,18 @@ pub struct FileInner {
     pub offset: u32,
 }
 
+impl FileInner {
+    const fn new() -> Self {
+        Self {
+            readable: false,
+            writeable: false,
+            append: false,
+            r#type: FileType::None,
+            offset: 0,
+        }
+    }
+}
+
 pub static FILE_TABLE: FileTable = FileTable::new();
 
 /// Global file table
@@ -55,18 +67,7 @@ impl FileTable {
     const fn new() -> Self {
         let meta = SpinLock::new([const { FileMeta { ref_count: 0 } }; NFILE], "filetable");
 
-        let inner = [const {
-            SleepLock::new(
-                FileInner {
-                    readable: false,
-                    writeable: false,
-                    append: false,
-                    r#type: FileType::None,
-                    offset: 0,
-                },
-                "file",
-            )
-        }; NFILE];
+        let inner = [const { SleepLock::new(FileInner::new(), "file") }; NFILE];
 
         Self { meta, inner }
     }
@@ -119,11 +120,9 @@ impl File {
 
         let inner_copy = {
             let mut inner = FILE_TABLE.inner[self.id].lock();
-            // copy inner before resetting fields
-            let copy = inner.clone();
 
             meta.ref_count = 0;
-            inner.r#type = FileType::None;
+            let copy = mem::replace(&mut *inner, FileInner::new());
 
             drop(meta_guard);
             copy
@@ -276,7 +275,7 @@ impl File {
 
             FileType::Socket { socket: _ } => {
                 // writes to socket should go through send()
-                err!(SysError::InvalidArgument);
+                err!(SysError::BadDescriptor);
             }
         }
     }
