@@ -4,7 +4,9 @@
 use user::prelude::*;
 
 use user::io::{close, pipe};
-use user::process::{ExitStatus, KillCause, fork, getpid, kill, proc_get, sleep, wait};
+use user::process::{
+    ExitStatus, KillCause, MAXARG, exec, fork, getpid, kill, proc_get, sleep, wait,
+};
 use user::random::random;
 use user::syscall::{Syscall, check, raw};
 
@@ -408,7 +410,87 @@ fn test_instruction_page_fault() {
     );
 }
 
-fn main(_args: Args) {
+/// Second argument that makes this binary run `exec_child` instead of the tests.
+const EXEC_CHILD: &str = "exec_child";
+
+/// The most arguments `exec` accepts: the terminating null takes one of the `MAXARG` entries.
+const MAX_ARGC: usize = MAXARG - 1;
+
+/// Runs in the image started by `test_exec_max_args`: exits with 0 only if every argument arrived.
+/// The exec tests that must fail also pass `EXEC_CHILD`, with arguments this rejects, so an exec
+/// that wrongly succeeds is reported as a failure instead of running the tests again.
+fn exec_child(args: &Args) -> ! {
+    let intact = args.len() == MAX_ARGC
+        && args
+            .iter()
+            .enumerate()
+            .skip(2)
+            .all(|(i, arg)| arg.len() == i);
+
+    exit(if intact { 0 } else { 1 });
+}
+
+/// exec passes the largest allowed number of arguments to the new program intact.
+fn test_exec_max_args() {
+    let filler = "x".repeat(MAX_ARGC);
+
+    // argument i is i bytes long, so the child can tell them apart
+    let mut argv = [""; MAX_ARGC];
+    for (i, arg) in argv.iter_mut().enumerate() {
+        *arg = &filler[..i];
+    }
+    argv[0] = "proc";
+    argv[1] = EXEC_CHILD;
+
+    let pid = fork().expect("fork");
+    if pid == 0 {
+        let error = exec("/_proc", &argv);
+        panic!("exec with {MAX_ARGC} arguments failed: {error}");
+    }
+
+    let (reaped, status) = wait().expect("wait");
+    assert_eq!(reaped, pid, "reaped wrong child");
+    assert_eq!(
+        status,
+        ExitStatus::Exited(0),
+        "arguments must arrive intact"
+    );
+}
+
+/// The user library rejects an argument list that leaves no room for the terminating null.
+fn test_exec_too_many_args() {
+    assert_eq!(
+        exec("/_proc", &[EXEC_CHILD; MAXARG]),
+        SysError::InvalidArgument,
+        "exec with MAXARG arguments must fail"
+    );
+}
+
+/// The kernel rejects an argument array without a null in its first `MAXARG` entries.
+/// Before the check, exactly `MAXARG` arguments panicked the kernel and more were cut short.
+fn test_exec_unterminated_args() {
+    let arg = c"exec_child";
+    assert_eq!(arg.to_str(), Ok(EXEC_CHILD));
+
+    // `raw::exec` skips the user library's own check
+    let mut argv = [arg.as_ptr().cast::<u8>(); MAXARG + 2];
+
+    // the null comes after exactly MAXARG arguments, then after one more
+    for argc in [MAXARG + 1, MAXARG] {
+        argv[argc] = core::ptr::null();
+        assert_eq!(
+            check(raw::exec(c"/_proc".as_ptr().cast(), argv.as_ptr())),
+            Err(SysError::InvalidArgument),
+            "exec with {argc} arguments must fail"
+        );
+    }
+}
+
+fn main(args: Args) {
+    if args.get_str(1) == Some(EXEC_CHILD) {
+        exec_child(&args);
+    }
+
     test_getpid();
     test_wait_no_children();
     test_multiple_children();
@@ -427,6 +509,9 @@ fn main(_args: Args) {
     test_illegal_instruction();
     test_breakpoint();
     test_instruction_page_fault();
+    test_exec_max_args();
+    test_exec_too_many_args();
+    test_exec_unterminated_args();
 }
 
 user::entry!(main);

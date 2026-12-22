@@ -366,6 +366,9 @@ pub fn sys_exec(args: &SyscallArgs) -> Result<usize> {
         argv_bufs.push(s);
     }
 
+    // if len == MAXARG, no null termination found, too many arguments.
+    ensure!(argv_bufs.len() < MAXARG, SysError::InvalidArgument);
+
     let argv: Vec<&str> = argv_bufs.iter().map(|s| s.as_str()).collect::<Vec<_>>();
 
     Ok(exec(&path, &argv)?)

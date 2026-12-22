@@ -61,7 +61,7 @@ pub fn exec(path: &str, argv: &[&str]) -> SysError {
         Err(e) => return e,
     };
 
-    if argv.len() > MAXARG {
+    if argv.len() >= MAXARG {
         return SysError::InvalidArgument;
     }
 

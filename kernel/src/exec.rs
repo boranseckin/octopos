@@ -246,7 +246,8 @@ pub fn exec(path: &Path, argv: &[&str]) -> Result<usize> {
     let mut argc = 0;
 
     for &arg in argv.iter() {
-        if argc >= MAXARG {
+        // reserve 1 for terminating null
+        if argc + 1 >= MAXARG {
             pagetable.proc_free(size);
             err!(ExecError::TooManyArgs);
         }

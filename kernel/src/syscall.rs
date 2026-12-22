@@ -72,7 +72,7 @@ pub enum Syscall {
     ///
     /// - `a0`: `*const u8`, the path.
     /// - `a1`: `*const *const u8`, the arguments: a null-terminated array of at most
-    ///   [`MAXARG`](crate::param::MAXARG) string pointers.
+    ///   [`MAXARG`](crate::param::MAXARG) string pointers, including the null.
     ///
     /// Does not return on success; the new program starts with the argument count in `a0` and the
     /// argument array in `a1`.
