@@ -205,6 +205,8 @@ pub fn sys_unlink(args: &SyscallArgs) -> Result<usize> {
 /// Implements [Syscall::Open](crate::syscall::Syscall::Open).
 pub fn sys_open(args: &SyscallArgs) -> Result<usize> {
     let o_mode = args.get_int(1) as usize;
+    ensure!(OpenFlag::is_valid(o_mode), SysError::InvalidArgument);
+
     let path = args.fetch_string(args.get_addr(0), MAXPATH)?;
     let path = Path::new(&path);
 

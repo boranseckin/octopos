@@ -159,6 +159,48 @@ fn test_open_flags() {
     unlink("/fs_flags").expect("unlink");
 }
 
+/// Unknown flag bits and an access mode of 3 are rejected before open has any effect.
+fn test_open_invalid_flags() {
+    // the access mode is a two-bit field, and 3 names no mode
+    const MODE_BOTH: usize = OpenFlag::WRITE_ONLY | OpenFlag::READ_WRITE;
+    // unassigned bits: next to the access mode, above the last flag, and the top bit
+    const UNKNOWN: [usize; 3] = [0x004, 0x1000, 1 << 63];
+
+    let mut file = File::open_with("/fs_badflags", O_CREATE_RW).expect("create");
+    file.write(b"content").expect("write");
+    file.close().expect("close");
+
+    // TRUNCATE would empty the file if the flags were checked too late
+    for bad in UNKNOWN.into_iter().chain([MODE_BOTH]) {
+        for flags in [bad, bad | OpenFlag::TRUNCATE] {
+            assert_eq!(
+                File::open_with("/fs_badflags", flags).err(),
+                Some(SysError::InvalidArgument),
+                "flags {flags:#x} must be rejected"
+            );
+        }
+    }
+
+    let mut buf = [0u8; 16];
+    let n = read_file("/fs_badflags", &mut buf);
+    assert_eq!(&buf[..n], b"content", "rejected open must not truncate");
+    unlink("/fs_badflags").expect("unlink");
+
+    // the file is gone now, so CREATE would make a new one
+    for bad in UNKNOWN.into_iter().chain([MODE_BOTH]) {
+        assert_eq!(
+            File::open_with("/fs_badflags", bad | OpenFlag::CREATE).err(),
+            Some(SysError::InvalidArgument),
+            "flags {bad:#x} with CREATE must be rejected"
+        );
+    }
+    assert_eq!(
+        File::open("/fs_badflags").err(),
+        Some(SysError::NoEntry),
+        "rejected open must not create the file"
+    );
+}
+
 /// Read the whole file at `path` into `buf`, returning the number of bytes read.
 fn read_file(path: &str, buf: &mut [u8]) -> usize {
     let mut file = File::open(path).expect("open for read_file");
@@ -497,6 +539,7 @@ fn main(_args: Args) {
     test_mkdir();
     test_read_eof();
     test_open_flags();
+    test_open_invalid_flags();
     test_append();
     test_append_two_fds();
     test_append_after_external_growth();

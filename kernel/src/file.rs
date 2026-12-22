@@ -342,12 +342,21 @@ impl File {
 
 /// Flags for [`Syscall::Open`](crate::syscall::Syscall::Open). Combine one access mode
 /// (`READ_ONLY`, `WRITE_ONLY` or `READ_WRITE`) with any of the others.
+///
+/// Unknown bits, or both `WRITE_ONLY` and `READ_WRITE` fail with `InvalidArgument`.
 pub struct OpenFlag;
 
 impl OpenFlag {
+    // Access mode is defined by lowest 2 bits:
+    // 0: read only
+    // 1: write only
+    // 2: read write
+    // 3: invalid
     pub const READ_ONLY: usize = 0x000;
     pub const WRITE_ONLY: usize = 0x001;
     pub const READ_WRITE: usize = 0x002;
+    const ACCESS_MODE: usize = Self::WRITE_ONLY | Self::READ_WRITE;
+
     /// Create a regular file if the path does not exist. An existing file or device is opened
     /// as is; an existing directory fails with `AlreadyExists`.
     pub const CREATE: usize = 0x200;
@@ -355,6 +364,19 @@ impl OpenFlag {
     pub const TRUNCATE: usize = 0x400;
     /// Move the offset to the end of the file before every write.
     pub const APPEND: usize = 0x800;
+
+    /// Every defined bit.
+    const ALL: usize = Self::READ_ONLY
+        | Self::WRITE_ONLY
+        | Self::READ_WRITE
+        | Self::CREATE
+        | Self::TRUNCATE
+        | Self::APPEND;
+
+    /// Validates if `flags` has only known bits and a single access mode.
+    pub(crate) fn is_valid(flags: usize) -> bool {
+        flags & !Self::ALL == 0 && flags & Self::ACCESS_MODE != Self::ACCESS_MODE
+    }
 }
 
 /// Where [`Syscall::Seek`](crate::syscall::Syscall::Seek) measures its offset from.
