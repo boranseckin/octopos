@@ -111,16 +111,14 @@ pub enum Syscall {
     /// touched, so running out of memory kills the process with a fault instead of failing here.
     Sbrk = 12,
 
-    /// Sleeps for a number of clock ticks.
+    /// Sleeps for at least a number of milliseconds.
     ///
-    /// - `a0`: `isize`, the number of ticks; [`TICKS_PER_SEC`](crate::param::TICKS_PER_SEC) per
-    ///   second. Negative values sleep for 0 ticks.
+    /// - `a0`: `usize`, the duration in milliseconds, rounded up to whole clock ticks.
     ///
     /// Returns 0.
     Sleep = 13,
 
-    /// Returns the number of clock ticks since boot; [`TICKS_PER_SEC`](crate::param::TICKS_PER_SEC)
-    /// per second.
+    /// Returns the elapsed time since boot in milliseconds.
     Uptime = 14,
 
     /// Opens a file or device.

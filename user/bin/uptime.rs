@@ -6,7 +6,7 @@ use user::prelude::*;
 use user::process::uptime;
 
 fn main(_args: Args) {
-    println!("{}", uptime());
+    println!("{}", uptime().as_secs());
 }
 
 user::entry!(main);

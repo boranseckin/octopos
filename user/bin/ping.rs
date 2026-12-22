@@ -1,6 +1,8 @@
 #![no_std]
 #![no_main]
 
+use core::time::Duration;
+
 use user::prelude::*;
 
 use user::dns;
@@ -11,13 +13,13 @@ const USAGE: &str = "usage: ping <host> [count]";
 
 const DEFAULT_COUNT: u16 = 4;
 
-/// Delay between echo requests. One tick is 100ms on QEMU virt.
-const INTERVAL_TICKS: usize = 10;
+/// Delay between echo requests.
+const INTERVAL: Duration = Duration::from_secs(1);
 
 const ICMP_ECHO_REQUEST: u8 = 8;
 const ICMP_ECHO_REPLY: u8 = 0;
 
-/// ICMP header (type, code, checksum, ident, seq) followed by the send time in ticks.
+/// ICMP header (type, code, checksum, ident, seq) followed by the send time in milliseconds.
 const ICMP_HEADER_SIZE: usize = 8;
 const MSG_SIZE: usize = ICMP_HEADER_SIZE + size_of::<u64>();
 
@@ -69,11 +71,11 @@ fn main(args: Args) {
     let socket =
         Socket::new(SocketType::Ping, SockAddr::any_inet()).unwrap_or_else(|e| exit_with_msg(e));
     socket
-        .set_recv_timeout(10)
+        .set_recv_timeout(Some(Duration::from_secs(1)))
         .unwrap_or_else(|e| exit_with_msg(e));
 
     for seq in 0..count {
-        let msg = echo_request(seq, uptime() as u64);
+        let msg = echo_request(seq, uptime().as_millis() as u64);
         socket.send(&msg, dest).unwrap_or_else(|e| exit_with_msg(e));
 
         // skip stale replies to earlier requests until ours arrives
@@ -92,9 +94,9 @@ fn main(args: Args) {
 
             match parse_echo_reply(reply.data) {
                 Some((reply_seq, sent)) if reply_seq == seq => {
-                    let rtt = (uptime() as u64).saturating_sub(sent);
+                    let rtt = (uptime().as_millis() as u64).saturating_sub(sent);
                     println!(
-                        "{} bytes from {}: seq={} time={} ticks",
+                        "{} bytes from {}: seq={} time={} ms",
                         reply.len(),
                         ip,
                         seq,
@@ -107,7 +109,7 @@ fn main(args: Args) {
         }
 
         if seq + 1 < count {
-            let _ = sleep(INTERVAL_TICKS);
+            let _ = sleep(INTERVAL);
         }
     }
 }

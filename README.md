@@ -103,7 +103,7 @@ often needed to break circular dependencies.
 4. wait() — wait for child exit, reparent logic
 5. exit(), kill(), getpid()
 6. sleep() — user-space sleep
-7. uptime() — return elapsed timer ticks since boot
+7. uptime() — return elapsed time since boot
 8. sbrk() — grow/shrink process heap
 
 ### Stage 5: VirtIO & Block Layer

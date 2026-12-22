@@ -1,6 +1,8 @@
 #![no_std]
 #![no_main]
 
+use core::time::Duration;
+
 use user::prelude::*;
 
 use user::io::{Ioctl, NOFILE, close, ioctl};
@@ -30,8 +32,8 @@ const ICMP_QUOTE_UDP: usize = ICMP_QUOTE + 20;
 /// Headers, then the quoted IPv4 header and the first 8 bytes after it.
 const ICMP_ERROR_LEN: usize = ICMP_QUOTE_UDP + 8;
 
-/// Ticks to wait before deciding an ICMP error is not coming.
-const ICMP_TIMEOUT: usize = 5;
+/// How long to wait before deciding an ICMP error is not coming.
+const ICMP_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Size of the frame built by `raw_udp_frame`.
 const RAW_FRAME_LEN: usize = L4_START + 8;
@@ -194,13 +196,15 @@ fn open_udp() -> (Socket, u16) {
     (socket, port)
 }
 
-fn set_receive_timeout(socket: &Socket, ticks: usize) {
-    socket.set_recv_timeout(ticks).expect("set receive timeout");
+fn set_receive_timeout(socket: &Socket, timeout: Duration) {
+    socket
+        .set_recv_timeout(Some(timeout))
+        .expect("set receive timeout");
 }
 
 /// With nothing to receive, receive() gives up after the timeout, and not before it.
 fn test_receive_timeout() {
-    const TIMEOUT: usize = 3;
+    const TIMEOUT: Duration = Duration::from_millis(300);
 
     let (socket, _) = open_udp();
     set_receive_timeout(&socket, TIMEOUT);
@@ -220,7 +224,7 @@ fn test_receive_timeout() {
 
 /// The deadline is computed per call, so a second receive waits the full timeout again.
 fn test_receive_timeout_per_call() {
-    const TIMEOUT: usize = 2;
+    const TIMEOUT: Duration = Duration::from_millis(200);
 
     let (socket, _) = open_udp();
     set_receive_timeout(&socket, TIMEOUT);
@@ -242,7 +246,7 @@ fn test_receive_timeout_per_call() {
 
 /// A queued datagram is returned well before a long timeout expires.
 fn test_receive_before_timeout() {
-    const TIMEOUT: usize = 50;
+    const TIMEOUT: Duration = Duration::from_secs(5);
 
     let (socket, port) = open_udp();
     set_receive_timeout(&socket, TIMEOUT);
@@ -262,11 +266,32 @@ fn test_receive_before_timeout() {
     );
 }
 
-/// Setting the timeout back to 0 restores blocking receive, which still delivers datagrams.
+/// 0 means "forever" to the kernel, so a zero timeout is rejected, and one too short for the ABI's
+/// milliseconds is rounded up. If either became 0, `receive` would hang here.
+fn test_receive_timeout_never_becomes_forever() {
+    let (socket, _) = open_udp();
+    let mut buf = [0u8; 64];
+
+    set_receive_timeout(&socket, Duration::from_nanos(1));
+    assert_eq!(
+        socket.set_recv_timeout(Some(Duration::ZERO)),
+        Err(SysError::InvalidArgument),
+        "a zero timeout must be rejected"
+    );
+    assert_eq!(
+        socket.receive(&mut buf).map(|r| r.len()),
+        Err(SysError::TimedOut),
+        "a timeout below a millisecond must still expire"
+    );
+}
+
+/// Setting the timeout back to `None` restores blocking receive, which still delivers datagrams.
 fn test_receive_timeout_cleared() {
     let (socket, port) = open_udp();
-    set_receive_timeout(&socket, 2);
-    set_receive_timeout(&socket, 0);
+    set_receive_timeout(&socket, Duration::from_millis(200));
+    socket
+        .set_recv_timeout(None)
+        .expect("clear receive timeout");
 
     let payload = b"octopos UDP blocking test";
     socket
@@ -306,7 +331,7 @@ fn open_lo_capture() -> Socket {
     )
     .expect("packet socket open");
     socket
-        .set_recv_timeout(ICMP_TIMEOUT)
+        .set_recv_timeout(Some(ICMP_TIMEOUT))
         .expect("set receive timeout");
     socket
 }
@@ -973,6 +998,7 @@ fn main(_args: Args) {
     test_add_remove_multiple();
     test_receive_timeout();
     test_receive_timeout_per_call();
+    test_receive_timeout_never_becomes_forever();
     test_receive_before_timeout();
     test_receive_timeout_cleared();
     test_send_rejects_huge_length();

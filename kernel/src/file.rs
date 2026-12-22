@@ -11,6 +11,7 @@ use crate::pipe::Pipe;
 use crate::sleeplock::SleepLock;
 use crate::spinlock::SpinLock;
 use crate::syscall::SysError;
+use crate::trap::ms_to_ticks;
 use crate::vm::VA;
 use crate::{proc, syscall};
 
@@ -328,7 +329,7 @@ impl File {
                 }
 
                 Ioctl::SOCKET_SET_RECV_TIMEOUT => {
-                    socket.set_receive_timeout(arg);
+                    socket.set_receive_timeout(ms_to_ticks(arg));
                     Ok(0)
                 }
 
@@ -426,7 +427,7 @@ impl Ioctl {
     /// Returns the bound port, or the echo identifier of a ping socket.
     /// Fails with `InvalidArgument` on a packet socket.
     pub const SOCKET_GET_PORT: usize = 3;
-    /// Sets how many clock ticks `Receive` waits before failing with `TimedOut`.
+    /// Sets how long `Receive` waits before failing with `TimedOut`, in milliseconds.
     /// 0 waits forever.
     pub const SOCKET_SET_RECV_TIMEOUT: usize = 4;
 }

@@ -1,9 +1,11 @@
+use core::time::Duration;
+
 use alloc::vec::Vec;
 
 use kernel::abi::{RawInterface, RawRoute, RawSockAddr, SysError};
 
 use crate::io::{self, Fd, Ioctl, ioctl};
-use crate::syscall::{check, check_unit, raw};
+use crate::syscall::{as_millis_ceil, check, check_unit, raw};
 
 pub use kernel::abi::{
     Be, EtherType, EthernetHeader, InterfaceFlag, InterfaceId, Ipv4Addr, Ipv4Cidr, Ipv4Header,
@@ -39,12 +41,17 @@ impl Socket {
         receive(self.fd, buf)
     }
 
-    /// Makes [`receive`](Self::receive) fail with `TimedOut` after `ticks` clock ticks; 0 blocks
-    /// forever.
+    /// Makes [`receive`](Self::receive) fail with `TimedOut` after `duration`, rounded up to the
+    /// next millisecond. `None` blocks forever, zero duration is invalid.
     ///
     /// Corresponds to [`Ioctl::SOCKET_SET_RECV_TIMEOUT`].
-    pub fn set_recv_timeout(&self, ticks: usize) -> Result<(), SysError> {
-        let _ = ioctl(self.fd, Ioctl::SOCKET_SET_RECV_TIMEOUT, ticks)?;
+    pub fn set_recv_timeout(&self, duration: Option<Duration>) -> Result<(), SysError> {
+        let duration = match duration {
+            None => 0,
+            Some(Duration::ZERO) => return Err(SysError::InvalidArgument),
+            Some(d) => as_millis_ceil(d),
+        };
+        let _ = ioctl(self.fd, Ioctl::SOCKET_SET_RECV_TIMEOUT, duration)?;
         Ok(())
     }
 

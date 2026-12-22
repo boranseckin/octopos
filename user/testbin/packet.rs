@@ -1,6 +1,8 @@
 #![no_std]
 #![no_main]
 
+use core::time::Duration;
+
 use user::prelude::*;
 
 use user::io::{Ioctl, ioctl};
@@ -18,8 +20,8 @@ const ETHERTYPE_TEST2: u16 = 0x88b6;
 const TEST_SRC_MAC: MacAddr = MacAddr([0x02, 0x00, 0x00, 0x00, 0x00, 0x01]);
 const BROADCAST_MAC: MacAddr = MacAddr([0xff; 6]);
 
-/// Ticks to wait before deciding a frame is not coming.
-const TIMEOUT: usize = 3;
+/// How long to wait before deciding a frame is not coming.
+const TIMEOUT: Duration = Duration::from_millis(300);
 
 const PAYLOAD: &[u8] = b"octopos packet test";
 
@@ -36,8 +38,10 @@ fn open_packet(
     Ok(socket)
 }
 
-fn set_receive_timeout(socket: &Socket, ticks: usize) {
-    socket.set_recv_timeout(ticks).expect("set receive timeout");
+fn set_receive_timeout(socket: &Socket, timeout: Duration) {
+    socket
+        .set_recv_timeout(Some(timeout))
+        .expect("set receive timeout");
 }
 
 /// Writes an Ethernet frame into `buf` and returns its length.

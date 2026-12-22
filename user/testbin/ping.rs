@@ -1,6 +1,8 @@
 #![no_std]
 #![no_main]
 
+use core::time::Duration;
+
 use user::prelude::*;
 
 use user::io::{Ioctl, ioctl};
@@ -203,11 +205,11 @@ fn test_reject_invalid_messages() {
 
 /// Ping sockets share the receive queue with UDP, so the timeout applies to them too.
 fn test_receive_timeout() {
-    const TIMEOUT: usize = 3;
+    const TIMEOUT: Duration = Duration::from_millis(300);
 
     let (socket, _) = open_ping(0).expect("socket open");
     socket
-        .set_recv_timeout(TIMEOUT)
+        .set_recv_timeout(Some(TIMEOUT))
         .expect("set receive timeout");
 
     let start = uptime();
@@ -235,7 +237,7 @@ fn test_receive_timeout() {
 
 /// Echo requests are only answered when sent to one of our own addresses.
 fn test_no_reply_unless_unicast() {
-    const TIMEOUT: usize = 5;
+    const TIMEOUT: Duration = Duration::from_millis(500);
 
     let cases = [
         ("subnet broadcast", Ipv4Addr([127, 255, 255, 255])),
@@ -245,7 +247,7 @@ fn test_no_reply_unless_unicast() {
     for (what, dest) in cases {
         let (socket, _) = open_ping(0).expect("socket open");
         socket
-            .set_recv_timeout(TIMEOUT)
+            .set_recv_timeout(Some(TIMEOUT))
             .expect("set receive timeout");
 
         let mut request = [0u8; 64];

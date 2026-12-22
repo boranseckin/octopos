@@ -1,6 +1,8 @@
 #![no_std]
 #![no_main]
 
+use core::time::Duration;
+
 use user::prelude::*;
 
 use user::fs::{mkdir, unlink};
@@ -22,10 +24,10 @@ const FAKE_PORT: u16 = 5353;
 /// Where `resolve` sends its queries.
 const DNS_PORT: u16 = 53;
 /// Per-attempt timeout in the query tests: short, but far above a loopback round trip.
-const TEST_TIMEOUT: usize = 2;
+const TEST_TIMEOUT: Duration = Duration::from_millis(200);
 /// How long the fake server waits for each query. Must be longer than `TEST_TIMEOUT`, or it
 /// could give up between two attempts.
-const SERVER_WAIT: usize = 5;
+const SERVER_WAIT: Duration = Duration::from_millis(500);
 /// Fake server exit code for a query that doesn't match `EXAMPLE_QUERY`.
 const BAD_QUERY: u8 = 100;
 /// More queries than one process has file descriptors, to catch a leaked socket.
@@ -292,7 +294,7 @@ fn fake_server(port: u16, count: usize, respond: Respond) {
         let Ok(other) = Socket::new(SocketType::Udp, SockAddr::any_inet()) else {
             exit(BAD_QUERY);
         };
-        if server.set_recv_timeout(SERVER_WAIT).is_err() {
+        if server.set_recv_timeout(Some(SERVER_WAIT)).is_err() {
             exit(BAD_QUERY);
         }
 

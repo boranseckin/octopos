@@ -2,11 +2,12 @@
 
 use core::fmt;
 use core::str::FromStr;
+use core::time::Duration;
 
 use alloc::format;
 use alloc::vec::Vec;
 
-use kernel::abi::{Be, Ipv4Addr, NetworkHeader, SockAddr, SocketType, SysError, TICKS_PER_SEC};
+use kernel::abi::{Be, Ipv4Addr, NetworkHeader, SockAddr, SocketType, SysError};
 
 use crate::fs::{File, unlink};
 use crate::io::{Read, Write};
@@ -40,7 +41,7 @@ const RESOLV_PATH: &str = "/etc/resolv";
 pub const MAX_SERVERS: usize = 3;
 
 const ATTEMPTS: usize = 3;
-const ATTEMPT_TIMEOUT: usize = 2 * TICKS_PER_SEC;
+const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DnsError {
@@ -336,8 +337,12 @@ pub fn query(server: SockAddr, name: &str) -> Result<Vec<Ipv4Addr>, DnsError> {
     query_with(server, name, ATTEMPT_TIMEOUT)
 }
 
-/// `query` with a custom per-attempt timeout, in ticks. Used for testing.
-pub fn query_with(server: SockAddr, name: &str, timeout: usize) -> Result<Vec<Ipv4Addr>, DnsError> {
+/// `query` with a custom per-attempt timeout. Used for testing.
+pub fn query_with(
+    server: SockAddr,
+    name: &str,
+    timeout: Duration,
+) -> Result<Vec<Ipv4Addr>, DnsError> {
     let mut id_buf = [0u8; 2];
     random(&mut id_buf)?;
     let id = u16::from_ne_bytes(id_buf);
@@ -365,15 +370,15 @@ fn wait_reply(
     socket: &Socket,
     server: SockAddr,
     id: u16,
-    deadline: usize,
+    deadline: Duration,
 ) -> Result<Option<Result<Vec<Ipv4Addr>, DnsError>>, SysError> {
     loop {
         let remaining = deadline.saturating_sub(uptime());
-        if remaining == 0 {
+        if remaining.is_zero() {
             return Ok(None);
         }
 
-        socket.set_recv_timeout(remaining)?;
+        socket.set_recv_timeout(Some(remaining))?;
 
         let mut buf = [0u8; MAX_MESSAGE];
         let reply = match socket.receive(&mut buf) {

@@ -1,3 +1,5 @@
+use core::time::Duration;
+
 use kernel::abi::{MAXPATH, SysError};
 
 pub use kernel::abi::{InterfaceOp, RawInterface, RawRoute, RawSockAddr, RouteOp, Syscall};
@@ -44,6 +46,12 @@ pub fn check(ret: isize) -> Result<usize, SysError> {
 #[inline(always)]
 pub fn check_unit(ret: isize) -> Result<(), SysError> {
     check(ret).map(|_| ())
+}
+
+/// Converts a `Duration` to the milliseconds a syscall takes.
+/// Rounds up, so a short wait never becomes zero, and saturates at `usize::MAX`.
+pub(crate) fn as_millis_ceil(duration: Duration) -> usize {
+    usize::try_from(duration.as_nanos().div_ceil(1_000_000)).unwrap_or(usize::MAX)
 }
 
 /// Unchecked syscalls using raw-pointers and lengths.
@@ -202,8 +210,8 @@ pub mod raw {
     }
 
     /// Corresponds to [`Syscall::Sleep`].
-    pub fn sleep(ticks: usize) -> isize {
-        syscall1(Syscall::Sleep, ticks)
+    pub fn sleep(ms: usize) -> isize {
+        syscall1(Syscall::Sleep, ms)
     }
 
     /// Corresponds to [`Syscall::Uptime`].

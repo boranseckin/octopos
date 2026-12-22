@@ -114,8 +114,9 @@ fn main(_args: Args) {
         .sum();
 
     println!(
-        "  Found {} primes  |  Time: {} ticks",
-        par_total, par_elapsed
+        "  Found {} primes  |  Time: {} ms",
+        par_total,
+        par_elapsed.as_millis()
     );
     println!();
 
@@ -126,8 +127,9 @@ fn main(_args: Args) {
     let ser_elapsed = uptime().saturating_sub(ser_start);
 
     println!(
-        "  Found {} primes  |  Time: {} ticks",
-        ser_total, ser_elapsed
+        "  Found {} primes  |  Time: {} ms",
+        ser_total,
+        ser_elapsed.as_millis()
     );
     println!();
 
@@ -139,7 +141,7 @@ fn main(_args: Args) {
         exit(1);
     }
 
-    if let Some(speedup) = ser_elapsed.checked_div(par_elapsed) {
+    if let Some(speedup) = ser_elapsed.as_millis().checked_div(par_elapsed.as_millis()) {
         println!("Speedup: ~{}x  (ideal: {}x)", speedup, NCPU);
     } else {
         println!("Parallel time < 1 tick — increase LIMIT for a measurable result.");

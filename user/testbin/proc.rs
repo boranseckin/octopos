@@ -1,6 +1,8 @@
 #![no_std]
 #![no_main]
 
+use core::time::Duration;
+
 use user::prelude::*;
 
 use user::io::{close, pipe};
@@ -80,7 +82,7 @@ fn spawn_sleeper() -> usize {
         write_file.write(b"r").expect("child signal ready");
         write_file.close().expect("child close write");
         loop {
-            sleep(100).ok(); // sleeps until killed
+            sleep(Duration::from_millis(100)).ok(); // sleeps until killed
         }
     }
 

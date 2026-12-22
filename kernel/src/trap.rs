@@ -1,9 +1,11 @@
 use core::fmt;
 use core::mem;
 
+use crate::e1000;
 use crate::kernelvec::kernelvec;
 use crate::memlayout::{E1000_IRQ, TRAMPOLINE, UART0_IRQ, VIRTIO0_IRQ};
 use crate::param::{TICKS_PER_SEC, TIMEBASE_HZ};
+use crate::plic;
 use crate::proc::{self, ExitStatus, KillCause, Proc};
 use crate::riscv::interrupts;
 use crate::riscv::registers::{satp, scause, sepc, sstatus, stimecmp, stval, stvec, time, tp};
@@ -13,9 +15,20 @@ use crate::trampoline::{trampoline, userret, uservec};
 use crate::uart;
 use crate::virtio_disk;
 use crate::vm::VA;
-use crate::{e1000, plic};
 
 pub static TICKS: SpinLock<usize> = SpinLock::new(0, "time");
+
+const MS_PER_TICK: usize = 1000 / TICKS_PER_SEC;
+
+/// Converts milliseconds to ticks, rounding up.
+pub fn ms_to_ticks(ms: usize) -> usize {
+    ms.div_ceil(MS_PER_TICK)
+}
+
+/// Converts ticks to milliseconds
+pub fn ticks_to_ms(ticks: usize) -> usize {
+    ticks.saturating_mul(MS_PER_TICK)
+}
 
 /// Marks the current process as killed by a fault, and prints why.
 fn kill_for_fault(proc: &Proc, except: scause::Exception, details: Option<&dyn fmt::Display>) {

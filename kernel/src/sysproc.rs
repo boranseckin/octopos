@@ -6,7 +6,7 @@ use crate::param::NPROC;
 use crate::proc::{self, Channel, ExitStatus, KillCause, Pid, RawProc};
 use crate::rng::rand_bytes;
 use crate::syscall::{Result, SysError, SyscallArgs};
-use crate::trap::TICKS;
+use crate::trap::{TICKS, ms_to_ticks, ticks_to_ms};
 
 /// Operations of [`Syscall::Proc`](crate::syscall::Syscall::Proc).
 #[repr(usize)]
@@ -90,12 +90,16 @@ pub fn sys_sbrk(args: &SyscallArgs) -> Result<usize> {
 
 /// Implements [Syscall::Sleep](crate::syscall::Syscall::Sleep).
 pub fn sys_sleep(args: &SyscallArgs) -> Result<usize> {
-    let duration = args.get_int(0).max(0) as usize;
+    let ms = args.get_raw(0);
+
+    // the current tick is already partly over, so wait one extra to sleep for at least `ms`.
+    // 0 returns immediately.
+    let ticks_to_wait = if ms == 0 { 0 } else { ms_to_ticks(ms) + 1 };
 
     let mut ticks = TICKS.lock();
     let ticks0 = *ticks;
 
-    while *ticks - ticks0 < duration {
+    while *ticks - ticks0 < ticks_to_wait {
         if proc::current_proc().kill_cause().is_some() {
             err!(SysError::Interrupted);
         }
@@ -121,7 +125,7 @@ pub fn sys_kill(args: &SyscallArgs) -> Result<usize> {
 /// Implements [Syscall::Uptime](crate::syscall::Syscall::Uptime).
 pub fn sys_uptime(_args: &SyscallArgs) -> Result<usize> {
     let ticks = *TICKS.lock();
-    Ok(ticks)
+    Ok(ticks_to_ms(ticks))
 }
 
 const RANDOM_CHUNK: usize = 256;

@@ -1,16 +1,15 @@
 use core::fmt::Display;
 use core::iter;
 use core::ptr;
+use core::time::Duration;
 
 use alloc::vec::Vec;
 
 use kernel::abi::SysError;
 
-use crate::syscall::{check, check_unit, raw, validate_path};
+use crate::syscall::{as_millis_ceil, check, check_unit, raw, validate_path};
 
-pub use kernel::abi::{
-    ExitStatus, KillCause, MAXARG, ProcName, ProcOp, ProcState, RawProc, TICKS_PER_SEC,
-};
+pub use kernel::abi::{ExitStatus, KillCause, MAXARG, ProcName, ProcOp, ProcState, RawProc};
 
 /// A process table entry, decoded from [`RawProc`].
 #[derive(Debug, Clone, Copy)]
@@ -132,11 +131,11 @@ pub fn sbrk(n: isize) -> Result<usize, SysError> {
     check(raw::sbrk(n as usize))
 }
 
-/// Sleeps for `ticks` clock ticks, [`TICKS_PER_SEC`] per second.
+/// Sleeps for `duration` long.
 ///
 /// Corresponds to [`Syscall::Sleep`](kernel::abi::Syscall::Sleep).
-pub fn sleep(ticks: usize) -> Result<(), SysError> {
-    check_unit(raw::sleep(ticks))
+pub fn sleep(duration: Duration) -> Result<(), SysError> {
+    check_unit(raw::sleep(as_millis_ceil(duration)))
 }
 
 /// Returns the process in table slot `index`, or `None` if the slot is unused; iterate until
@@ -155,11 +154,11 @@ pub fn proc_get(index: usize) -> Result<Option<ProcInfo>, SysError> {
     Ok(Some(ProcInfo::try_from(raw_proc)?))
 }
 
-/// Returns the number of clock ticks since boot.
+/// Returns the elapsed time since boot.
 ///
 /// Corresponds to [`Syscall::Uptime`](kernel::abi::Syscall::Uptime).
-pub fn uptime() -> usize {
-    raw::uptime() as usize
+pub fn uptime() -> Duration {
+    Duration::from_millis(raw::uptime() as u64)
 }
 
 /// Powers off the machine; QEMU exits with status `code`.

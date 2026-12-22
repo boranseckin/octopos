@@ -1,22 +1,21 @@
 #![no_std]
 #![no_main]
 
+use core::time::Duration;
+
 use user::prelude::*;
 
 use user::io::pipe;
-use user::process::{TICKS_PER_SEC, fork, getpid, sleep, uptime, wait};
+use user::process::{fork, getpid, sleep, uptime, wait};
 
-// Duration each parallel worker sleeps. Timer ticks run at ~100 Hz in xv6-style systems, so 10
-// ticks ~= 100 ms. We keep it short so the demo finishes quickly while still being measurable with
-// the tick counter.
-const SLEEP_TICKS: usize = TICKS_PER_SEC;
+const SLEEP: Duration = Duration::from_secs(1);
 
 // Must match the -smp value in .cargo/config.toml so we actually saturate all available hardware
 // threads.
 const NCPU: usize = 4;
 
 fn main(_args: Args) {
-    println!("PID: {}  |  Uptime: {} ticks", getpid(), uptime());
+    println!("PID: {}  |  Uptime: {} s", getpid(), uptime().as_secs());
     println!();
 
     demo_process_management();
@@ -98,22 +97,24 @@ fn demo_pipe_ipc() {
 
 // Demonstrates true parallelism across multiple CPUs.
 //
-// NCPU workers each sleep for SLEEP_TICKS ticks. If the kernel correctly distributes runnable
-// processes across all four CPUs, the total wall-clock time is approximately SLEEP_TICKS rather
-// than NCPU * SLEEP_TICKS. The measured speedup factor should be close to the number of CPUs.
+// NCPU workers each sleep for SLEEP long. If the kernel correctly distributes runnable
+// processes across all four CPUs, the total wall-clock time is approximately SLEEP rather
+// than NCPU * SLEEP. The measured speedup factor should be close to the number of CPUs.
 fn demo_parallel_timing() {
     println!(
-        "[3] Parallel Timing ({} CPUs x {} ticks)",
-        NCPU, SLEEP_TICKS
+        "[3] Parallel Timing ({} CPUs x {} ms)",
+        NCPU,
+        SLEEP.as_millis()
     );
-    println!("    Serial estimate:  {} ticks", NCPU * SLEEP_TICKS);
+    let serial = (SLEEP * NCPU as u32).as_millis();
+    println!("    Serial estimate:  {} ms", serial);
     println!("    Spawning workers...");
 
     let start = uptime();
 
     for _ in 0..NCPU {
         if fork().unwrap_or_else(|_| exit_with_msg("demo: fork failed")) == 0 {
-            sleep(SLEEP_TICKS).expect("demo: sleep failed");
+            sleep(SLEEP).expect("demo: sleep failed");
             exit(0);
         }
     }
@@ -122,9 +123,11 @@ fn demo_parallel_timing() {
         wait().expect("demo: wait failed");
     }
 
-    let elapsed = uptime().saturating_sub(start);
-    println!("    Parallel actual:  {} ticks", elapsed);
-    if let Some(speedup) = (NCPU * SLEEP_TICKS).checked_div(elapsed) {
+    let elapsed = uptime().saturating_sub(start).as_millis();
+    println!("    Parallel actual:  {} ms", elapsed);
+    // Round to the nearest integer: `sleep` waits slightly longer than asked, so rounding down
+    // would report less than the real speedup.
+    if let Some(speedup) = (serial + elapsed / 2).checked_div(elapsed) {
         println!("    Speedup:          ~{}x  (ideal: {}x)", speedup, NCPU);
     }
     println!();

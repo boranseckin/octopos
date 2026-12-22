@@ -1,6 +1,8 @@
 #![no_std]
 #![no_main]
 
+use core::time::Duration;
+
 use user::prelude::*;
 
 use user::dns;
@@ -9,7 +11,7 @@ use user::net::{
     RouteEntry, RouteFlag, RouteKind, RouteOwner, Socket, SocketType, UdpHeader,
     interface_set_ipv4, resolve_interface, route_add, route_remove,
 };
-use user::process::{TICKS_PER_SEC, uptime};
+use user::process::uptime;
 use user::random::random;
 
 const USAGE: &str = "usage: dhcpc <dev>";
@@ -22,9 +24,10 @@ const MAX_DNS: usize = dns::MAX_SERVERS;
 
 const DHCP_ROUTE_METRIC: u32 = 100;
 
-const INITIAL_INTERVAL: usize = 4 * TICKS_PER_SEC;
-const MAX_INTERVAL: usize = 64 * TICKS_PER_SEC;
-const JITTER: isize = TICKS_PER_SEC as isize; // +/- 1s
+const INITIAL_INTERVAL: Duration = Duration::from_secs(4);
+const MAX_INTERVAL: Duration = Duration::from_secs(64);
+const JITTER: Duration = Duration::from_secs(1);
+const MIN_RETRY: Duration = Duration::from_secs(60);
 const MAX_ATTEMPTS: u32 = 4;
 
 /// Vendor Information "Magic Cookie"
@@ -125,9 +128,9 @@ struct Offer {
     prefix_len: u8,
     server_id: Ipv4Addr,
     router: Option<Ipv4Addr>,
-    lease_secs: u32,
-    t1_secs: u32,
-    t2_secs: u32,
+    lease: Duration,
+    t1: Duration,
+    t2: Duration,
     dns: [Option<Ipv4Addr>; MAX_DNS],
 }
 
@@ -147,26 +150,26 @@ struct Client {
     /// Set by request().
     attempts: u32,
 
-    /// When on_timeout will trigger (ticks).
+    /// When on_timeout will trigger.
     /// Set by send().
-    deadline: usize,
+    deadline: Duration,
 
-    /// When the last Request went out (ticks).
+    /// When the last Request went out.
     /// Lease's time will start here.
     /// Set by send().
-    sent_at: usize,
+    sent_at: Duration,
 
-    /// When the client enters the Renewing state (ticks).
+    /// When the client enters the Renewing state.
     /// Set by bind().
-    t1_at: usize,
+    t1_at: Duration,
 
-    /// When the client enters the Rebinding state (ticks).
+    /// When the client enters the Rebinding state.
     /// Set by bind().
-    t2_at: usize,
+    t2_at: Duration,
 
-    /// When the current lease expires (ticks).
+    /// When the current lease expires.
     /// Set by bind().
-    expires_at: usize,
+    expires_at: Duration,
 
     /// The offer being requested for Requesting state. Set by request().
     /// The ack in use for Bound/Renewing/Rebinding states. Set by bind().
@@ -180,7 +183,7 @@ struct Client {
 }
 
 impl Client {
-    fn discover(&mut self, now: usize) {
+    fn discover(&mut self, now: Duration) {
         println!("dhcpc: discovering");
 
         self.state = State::Selecting;
@@ -190,7 +193,7 @@ impl Client {
         self.send(now);
     }
 
-    fn request(&mut self, offer: Offer, now: usize) {
+    fn request(&mut self, offer: Offer, now: Duration) {
         println!("dhcpc: requesting {} from {}", offer.addr, offer.server_id);
 
         self.state = State::Requesting;
@@ -207,28 +210,22 @@ impl Client {
             ack.prefix_len,
             ack.router
                 .map_or_else(|| "-".to_string(), |r| r.to_string()),
-            ack.lease_secs,
-            ack.t1_secs,
+            ack.lease.as_secs(),
+            ack.t1.as_secs(),
         );
 
         self.state = State::Bound;
         self.offer = Some(ack);
         self.server_mac = mac;
-        self.t1_at = self
-            .sent_at
-            .saturating_add((ack.t1_secs as usize).saturating_mul(TICKS_PER_SEC));
-        self.t2_at = self
-            .sent_at
-            .saturating_add((ack.t2_secs as usize).saturating_mul(TICKS_PER_SEC));
-        self.expires_at = self
-            .sent_at
-            .saturating_add((ack.lease_secs as usize).saturating_mul(TICKS_PER_SEC));
+        self.t1_at = self.sent_at + ack.t1;
+        self.t2_at = self.sent_at + ack.t2;
+        self.expires_at = self.sent_at + ack.lease;
         self.deadline = self.t1_at;
 
         apply(&self.interface, &ack);
     }
 
-    fn renew(&mut self, now: usize) {
+    fn renew(&mut self, now: Duration) {
         let offer = self.offer.expect("offer in renew");
         println!("dhcpc: renewing {} from {}", offer.addr, offer.server_id);
 
@@ -238,7 +235,7 @@ impl Client {
         self.send(now);
     }
 
-    fn rebind(&mut self, now: usize) {
+    fn rebind(&mut self, now: Duration) {
         let offer = self.offer.expect("offer in rebind");
         println!("dhcpc: rebinding {}", offer.addr);
 
@@ -247,7 +244,7 @@ impl Client {
         self.send(now);
     }
 
-    fn expire(&mut self, now: usize) {
+    fn expire(&mut self, now: Duration) {
         println!("dhcpc: expired");
 
         unapply(&self.interface, &self.offer.take());
@@ -255,7 +252,7 @@ impl Client {
         self.discover(now);
     }
 
-    fn restart(&mut self, now: usize) {
+    fn restart(&mut self, now: Duration) {
         println!("dhcpc: restarting");
 
         self.state = State::Init;
@@ -320,7 +317,7 @@ impl Client {
         }
     }
 
-    fn on_timeout(&mut self, now: usize) {
+    fn on_timeout(&mut self, now: Duration) {
         match self.state {
             State::Init => self.discover(now),
             State::Requesting if self.attempts + 1 >= MAX_ATTEMPTS => self.discover(now),
@@ -336,7 +333,7 @@ impl Client {
         }
     }
 
-    fn send(&mut self, now: usize) {
+    fn send(&mut self, now: Duration) {
         let mut buf = [0u8; MAX_FRAME];
 
         let msg_type = match self.state {
@@ -393,33 +390,28 @@ impl Client {
     }
 }
 
-fn jittered(interval: usize) -> usize {
-    let mut rand = [0u8; 1];
+fn jittered(interval: Duration) -> Duration {
+    let mut rand = [0u8; 2];
     random(&mut rand).unwrap_or_else(|e| exit_with_msg(e));
-    let jitter = rand[0] as isize % (2 * JITTER + 1) - JITTER;
-    interval.saturating_add_signed(jitter)
+    let rand = u16::from_be_bytes(rand);
+
+    // random u16 -> 0..=2000 ms, then shift down by JITTER
+    let offset = Duration::from_millis(rand as u64 % (2 * JITTER.as_millis() as u64 + 1));
+    (interval + offset).saturating_sub(JITTER)
 }
 
 /// Starting from `INITIAL_INTERVAL`, doubles the amount for each attempt, capped at `MAX_INTERVAL`,
 /// with +/- `JITTER` applied.
-fn backoff(attempts: u32) -> usize {
-    jittered(
-        INITIAL_INTERVAL
-            .checked_shl(attempts.min(MAX_ATTEMPTS))
-            .unwrap_or(MAX_INTERVAL),
-    )
+fn backoff(attempts: u32) -> Duration {
+    let factor = 2u32.saturating_pow(attempts);
+    jittered(INITIAL_INTERVAL.saturating_mul(factor).min(MAX_INTERVAL))
 }
 
 /// RFC 2131 4.4.5: the client SHOULD wait one-half of the remaining time until \[deadline\], down
 /// to a minimum of 60 seconds,
-fn halfway(now: usize, until: usize) -> usize {
-    // let remaining = until.saturating_sub(now);
-    // let half_remaining = remaining / 2;
-    // let min_60_sec = half_remaining.max(60 * TICKS_PER_SEC);
-    // let cannot_pass_until = min_60_sec.min(until);
-
-    now.saturating_add((until.saturating_sub(now) / 2).max(60 * TICKS_PER_SEC))
-        .min(until)
+fn halfway(now: Duration, until: Duration) -> Duration {
+    let half = until.saturating_sub(now) / 2;
+    (now + half.max(MIN_RETRY)).min(until)
 }
 
 /// Appends one option (code, length, data) to `buf` at `offset`.
@@ -665,15 +657,19 @@ fn parse_offer(header: &BootpHeader, data: &[u8]) -> Option<Offer> {
 
     let router = find_option_array(data, OPT_ROUTER).map(Ipv4Addr);
 
-    let lease_secs = find_option_array(data, OPT_LEASE_TIME).map(u32::from_be_bytes)?;
+    let lease = Duration::from_secs(
+        find_option_array(data, OPT_LEASE_TIME)
+            .map(u32::from_be_bytes)?
+            .into(),
+    );
 
-    let t1_secs = find_option_array(data, OPT_RENEWAL_TIME)
-        .map(u32::from_be_bytes)
-        .unwrap_or(lease_secs / 2);
+    let t1 = find_option_array(data, OPT_RENEWAL_TIME)
+        .map(|secs| Duration::from_secs(u32::from_be_bytes(secs).into()))
+        .unwrap_or(lease / 2);
 
-    let t2_secs = find_option_array(data, OPT_REBINDING_TIME)
-        .map(u32::from_be_bytes)
-        .unwrap_or(lease_secs / 8 * 7);
+    let t2 = find_option_array(data, OPT_REBINDING_TIME)
+        .map(|secs| Duration::from_secs(u32::from_be_bytes(secs).into()))
+        .unwrap_or(lease / 8 * 7);
 
     let mut dns = [None; MAX_DNS];
     if let Some(value) = find_option(data, OPT_DNS) {
@@ -694,9 +690,9 @@ fn parse_offer(header: &BootpHeader, data: &[u8]) -> Option<Offer> {
         prefix_len,
         server_id,
         router,
-        lease_secs,
-        t1_secs,
-        t2_secs,
+        lease,
+        t1,
+        t2,
         dns,
     })
 }
@@ -729,11 +725,11 @@ fn main(args: Args) {
         state: State::Init,
         xid: new_xid(),
         attempts: 0,
-        deadline: 0,
-        sent_at: 0,
-        t1_at: 0,
-        t2_at: 0,
-        expires_at: 0,
+        deadline: Duration::ZERO,
+        sent_at: Duration::ZERO,
+        t1_at: Duration::ZERO,
+        t2_at: Duration::ZERO,
+        expires_at: Duration::ZERO,
         offer: None,
         server_mac: MacAddr::UNSPECIFIED,
     };
@@ -743,9 +739,13 @@ fn main(args: Args) {
     let mut buf = [0u8; MAX_FRAME];
 
     loop {
+        let remaining = client
+            .deadline
+            .saturating_sub(uptime())
+            .max(Duration::from_millis(1));
         client
             .socket
-            .set_recv_timeout(client.deadline.saturating_sub(uptime()).max(1))
+            .set_recv_timeout(Some(remaining))
             .unwrap_or_else(|e| exit_with_msg(e));
 
         match client.socket.receive(&mut buf) {
