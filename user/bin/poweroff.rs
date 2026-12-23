@@ -5,8 +5,13 @@ use user::prelude::*;
 
 use user::process::poweroff;
 
+const USAGE: &str = "usage: poweroff [<code>]";
+
 fn main(args: Args) {
-    let code = args.get(0).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    let code = match args.get(0) {
+        Some(c) => c.parse().ok().or_exit(USAGE),
+        None => 0,
+    };
 
     poweroff(code);
 }
