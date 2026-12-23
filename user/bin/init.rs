@@ -1,13 +1,15 @@
 #![no_std]
 #![no_main]
 
+use core::time::Duration;
+
 use user::prelude::*;
 
 use user::dns;
 use user::fs::{mkdir, mknod};
 use user::io::{CONSOLE, close, dup};
 use user::net::interface_iter;
-use user::process::{exec, fork, wait};
+use user::process::{exec, fork, sleep, wait};
 
 fn main(_args: Args) {
     // The console must stay open as fd 0 for the life of init and everything it forks, so it is
@@ -47,7 +49,18 @@ fn main(_args: Args) {
     }
 
     loop {
-        let pid = fork().or_exit("init: cannot fork");
+        let pid = match fork() {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("init: cannot fork ({e})");
+                // wait for a child to exit to free a slot and memory.
+                if wait().is_err() {
+                    // no children, try again later.
+                    let _ = sleep(Duration::from_secs(1));
+                }
+                continue;
+            }
+        };
 
         if pid == 0 {
             if !test_mode {
