@@ -3,7 +3,7 @@
 
 use user::prelude::*;
 
-use user::fs::{Directory, InodeType, MAXPATH};
+use user::fs::{Directory, InodeType};
 
 fn type_char(t: InodeType) -> char {
     match t {
@@ -35,27 +35,17 @@ fn ls(path: &str) {
                     continue; // empty slot
                 }
 
-                let mut full_path = [0u8; MAXPATH];
-
-                let mut path_len = path.len();
                 let name_len = dir
                     .name
                     .iter()
                     .position(|&c| c == 0)
                     .unwrap_or(dir.name.len());
-
-                full_path[..path_len].copy_from_slice(path.as_bytes());
-                if !path.ends_with('/') {
-                    full_path[path_len] = b'/';
-                    path_len += 1;
-                }
-                full_path[path_len..path_len + name_len].copy_from_slice(&dir.name[..name_len]);
-
                 let file_name = str::from_utf8(&dir.name[..name_len]).expect("ls: malformed path");
-                let file_path =
-                    str::from_utf8(&full_path[..path_len + name_len]).expect("ls: malformed path");
 
-                let Ok(file_stat) = File::open(file_path).and_then(|entry| entry.stat()) else {
+                let separator = if path.ends_with('/') { "" } else { "/" };
+                let file_path = format!("{path}{separator}{file_name}");
+
+                let Ok(file_stat) = File::open(&file_path).and_then(|entry| entry.stat()) else {
                     eprintln!("ls: cannot open or stat {}", file_name);
                     continue;
                 };
