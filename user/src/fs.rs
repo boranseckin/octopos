@@ -90,9 +90,7 @@ impl File {
     ///
     /// Corresponds to [`Syscall::Fstat`](kernel::abi::Syscall::Fstat).
     pub fn stat(&self) -> Result<Stat, SysError> {
-        let mut st = Stat::default();
-        fstat(self.fd, &mut st)?;
-        Ok(st)
+        fstat(self.fd)
     }
 
     /// Returns another owner of the same open file, sharing its offset.
@@ -162,11 +160,13 @@ pub fn mkdir(path: &str) -> Result<(), SysError> {
     check_unit(raw::mkdir(cpath.as_ptr()))
 }
 
-/// Writes the metadata of `fd` into `stat`.
+/// Returns the metadata of `fd`.
 ///
 /// Corresponds to [`Syscall::Fstat`](kernel::abi::Syscall::Fstat).
-pub fn fstat(fd: Fd, stat: &mut Stat) -> Result<(), SysError> {
-    check_unit(raw::fstat(fd.as_raw(), stat as *mut Stat))
+pub fn fstat(fd: Fd) -> Result<Stat, SysError> {
+    let mut stat = Stat::default();
+    check_unit(raw::fstat(fd.as_raw(), &mut stat as *mut Stat))?;
+    Ok(stat)
 }
 
 /// Changes the working directory to `path`.
