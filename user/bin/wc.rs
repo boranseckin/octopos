@@ -56,12 +56,12 @@ fn wc(src: &mut impl Read, name: &str) {
 }
 
 fn main(args: Args) {
-    if args.len() <= 1 {
+    if args.is_empty() {
         wc(&mut Stdin, "");
         exit(0);
     }
 
-    for name in args.args_as_str() {
+    for name in args {
         let Ok(mut file) = File::open(name) else {
             eprintln!("wc: cannot open {}", name);
             exit(1);

@@ -19,9 +19,9 @@ const USAGE: &str = "usage: ip addr
 const DEFAULT_METRIC: u32 = 100;
 
 fn main(args: Args) {
-    let mut rest = args.iter_as_str().skip(3);
+    let mut rest = args.iter().skip(2);
 
-    match (args.get_str(1), args.get_str(2)) {
+    match (args.get(0), args.get(1)) {
         (Some("addr"), None) => addr_list_cmd(),
         (Some("addr"), Some("set")) => addr_set_cmd(&mut rest),
         (Some("addr"), Some("clear")) => addr_clear_cmd(&mut rest),

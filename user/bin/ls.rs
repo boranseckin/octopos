@@ -77,10 +77,10 @@ fn ls(path: &str) {
 }
 
 fn main(args: Args) {
-    if args.len() < 2 {
+    if args.is_empty() {
         ls(".");
     } else {
-        args.args_as_str().for_each(ls);
+        args.iter().for_each(ls);
     }
 }
 

@@ -10,13 +10,13 @@ const USAGE: &str = "usage: udp listen <port>
        udp send <address> <port> [message]";
 
 fn main(args: Args) {
-    if args.len() < 2 {
+    if args.is_empty() {
         exit_with_msg(USAGE);
     }
 
-    match args.get_str(1).unwrap() {
+    match args.get(0).unwrap() {
         "listen" => {
-            let Some(port) = args.get_str(2) else {
+            let Some(port) = args.get(1) else {
                 exit_with_msg(USAGE);
             };
 
@@ -43,7 +43,7 @@ fn main(args: Args) {
         }
 
         "send" => {
-            let Some(dest_ip) = args.get_str(2) else {
+            let Some(dest_ip) = args.get(1) else {
                 exit_with_msg(USAGE);
             };
 
@@ -51,7 +51,7 @@ fn main(args: Args) {
                 exit_with_msg("net: invalid IP address");
             });
 
-            let Some(dest_port) = args.get_str(3) else {
+            let Some(dest_port) = args.get(2) else {
                 exit_with_msg(USAGE);
             };
 
@@ -65,7 +65,7 @@ fn main(args: Args) {
 
             // if message is provided, send it directly
             // otherwise read from stdin and send until EOF
-            if let Some(message) = args.get_str(4) {
+            if let Some(message) = args.get(3) {
                 socket.send(message.as_bytes(), dest).expect("send failed");
             } else {
                 let mut buf = [0u8; 1024];

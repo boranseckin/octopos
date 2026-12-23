@@ -8,7 +8,7 @@ use user::dns;
 const USAGE: &str = "usage: host <name>";
 
 fn main(args: Args) {
-    let Some(name) = args.get_str(1) else {
+    let Some(name) = args.get(0) else {
         exit_with_msg(USAGE);
     };
 

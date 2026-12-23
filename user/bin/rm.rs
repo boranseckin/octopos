@@ -6,11 +6,11 @@ use user::prelude::*;
 use user::fs::unlink;
 
 fn main(args: Args) {
-    if args.len() < 2 {
+    if args.is_empty() {
         exit_with_msg("usage: rm files...");
     }
 
-    for name in args.args_as_str() {
+    for name in args {
         if let Err(e) = unlink(name) {
             eprintln!("rm: {} ({})", e, name);
             break;

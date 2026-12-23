@@ -1,20 +1,13 @@
-use core::slice;
+use core::ffi::CStr;
 
-/// Represents command-line arguments passed to the program.
+/// The arguments a program was started with.
+/// Counting starts after the program name.
+///
+/// Reading an argument that is not valid UTF-8 panics.
+#[derive(Debug, Clone, Copy)]
 pub struct Args {
     argc: usize,
     argv: *const *const u8,
-}
-
-/// Iterator over command-line arguments, skipping the program name.
-pub struct ArgsIter {
-    argv: *const *const u8,
-    current: usize,
-    end: usize,
-}
-
-pub struct ArgsStrIter {
-    iter: ArgsIter,
 }
 
 impl Args {
@@ -27,104 +20,66 @@ impl Args {
         Self { argc, argv }
     }
 
-    /// Returns the number of command-line arguments, including the program name.
-    #[allow(clippy::len_without_is_empty)] // empty arg is not possible
+    /// Returns the number of arguments after the program name.
     pub fn len(&self) -> usize {
-        self.argc
-    }
-
-    /// Returns the number of command-line arguments, excluding the program name.
-    pub fn args_len(&self) -> usize {
         self.argc.saturating_sub(1)
     }
 
-    /// Gets the program name as a byte slice.
-    pub fn program(&self) -> Option<&'static [u8]> {
-        self.get(0)
+    /// Returns true if there are no arguments, other than the program name.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
-    /// Gets the argument at the specified index as a byte slice.
-    pub fn get(&self, index: usize) -> Option<&'static [u8]> {
-        if index >= self.argc {
+    /// Reads `argv[position]`, where 0 is the program name.
+    fn read(&self, position: usize) -> Option<&'static str> {
+        if position >= self.argc {
             return None;
         }
 
-        unsafe {
-            let ptr = *self.argv.add(index);
-            let mut len = 0;
-            while *ptr.add(len) != 0 {
-                len += 1;
-            }
-            Some(slice::from_raw_parts(ptr, len))
-        }
+        // SAFETY: `position < argc`, and `new`'s caller guarantees that `argv` holds `argc`
+        // pointers to null-terminated strings that stay valid for the rest of the program.
+        let arg = unsafe { CStr::from_ptr(*self.argv.add(position).cast()) };
+        Some(arg.to_str().expect("argument is not valid UTF-8"))
     }
 
-    /// Gets the argument at the specified index as a `&str`.
-    pub fn get_str(&self, index: usize) -> Option<&'static str> {
-        self.get(index).and_then(|arg| str::from_utf8(arg).ok())
+    /// Returns the program name, or empty `str` if `exec` was called with no arguments at all.
+    pub fn program(&self) -> &'static str {
+        self.read(0).unwrap_or("")
     }
 
-    /// Iterates args, including the program name.
+    /// Returns the argument at the `index`. `0` is the first one after the program name.
+    pub fn get(&self, index: usize) -> Option<&'static str> {
+        self.read(index.checked_add(1)?)
+    }
+
+    /// Returns an iterator over arguments after the program name.
     pub fn iter(&self) -> ArgsIter {
         ArgsIter {
-            argv: self.argv,
-            current: 0,
-            end: self.argc,
+            args: *self,
+            index: 0,
         }
     }
+}
 
-    /// Iterates args as `&str`, including the program name.
-    pub fn iter_as_str(&self) -> ArgsStrIter {
-        ArgsStrIter { iter: self.iter() }
-    }
-
-    /// Iterates args, excluding the program name.
-    pub fn args(&self) -> ArgsIter {
-        ArgsIter {
-            argv: self.argv,
-            current: 1,
-            end: self.argc,
-        }
-    }
-
-    /// Iterates args as `&str`, excluding the program name.
-    pub fn args_as_str(&self) -> ArgsStrIter {
-        ArgsStrIter { iter: self.args() }
-    }
+/// Iterator over the arguments after the program name.
+#[derive(Debug, Clone)]
+pub struct ArgsIter {
+    args: Args,
+    index: usize,
 }
 
 impl Iterator for ArgsIter {
-    type Item = &'static [u8];
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.current >= self.end {
-            return None;
-        }
-
-        unsafe {
-            let ptr = *self.argv.add(self.current);
-            self.current += 1;
-
-            let mut len = 0;
-            while *ptr.add(len) != 0 {
-                len += 1;
-            }
-
-            Some(slice::from_raw_parts(ptr, len))
-        }
-    }
-}
-
-impl Iterator for ArgsStrIter {
     type Item = &'static str;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.iter.next().and_then(|arg| str::from_utf8(arg).ok())
+        let index = self.index;
+        self.index += 1;
+        self.args.get(index)
     }
 }
 
-impl IntoIterator for &Args {
-    type Item = &'static [u8];
+impl IntoIterator for Args {
+    type Item = &'static str;
 
     type IntoIter = ArgsIter;
 

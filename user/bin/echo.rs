@@ -4,7 +4,7 @@
 use user::prelude::*;
 
 fn main(args: Args) {
-    for (i, arg) in args.args_as_str().enumerate() {
+    for (i, arg) in args.iter().enumerate() {
         if i > 0 {
             print!(" ");
         }

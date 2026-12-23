@@ -415,19 +415,21 @@ fn test_instruction_page_fault() {
 /// Second argument that makes this binary run `exec_child` instead of the tests.
 const EXEC_CHILD: &str = "exec_child";
 
-/// The most arguments `exec` accepts: the terminating null takes one of the `MAXARG` entries.
+/// The most arguments `exec` accepts, including the program name: the terminating null takes one of
+/// the `MAXARG` entries.
 const MAX_ARGC: usize = MAXARG - 1;
 
 /// Runs in the image started by `test_exec_max_args`: exits with 0 only if every argument arrived.
 /// The exec tests that must fail also pass `EXEC_CHILD`, with arguments this rejects, so an exec
 /// that wrongly succeeds is reported as a failure instead of running the tests again.
 fn exec_child(args: &Args) -> ! {
-    let intact = args.len() == MAX_ARGC
+    // `Args` counts from after the program name, so argument i was argv[i + 1]
+    let intact = args.len() == MAX_ARGC - 1
         && args
             .iter()
             .enumerate()
-            .skip(2)
-            .all(|(i, arg)| arg.len() == i);
+            .skip(1) // EXEC_CHILD itself
+            .all(|(i, arg)| arg.len() == i + 1);
 
     exit(if intact { 0 } else { 1 });
 }
@@ -436,7 +438,7 @@ fn exec_child(args: &Args) -> ! {
 fn test_exec_max_args() {
     let filler = "x".repeat(MAX_ARGC);
 
-    // argument i is i bytes long, so the child can tell them apart
+    // argv[i] is i bytes long, so the child can tell them apart
     let mut argv = [""; MAX_ARGC];
     for (i, arg) in argv.iter_mut().enumerate() {
         *arg = &filler[..i];
@@ -489,7 +491,7 @@ fn test_exec_unterminated_args() {
 }
 
 fn main(args: Args) {
-    if args.get_str(1) == Some(EXEC_CHILD) {
+    if args.get(0) == Some(EXEC_CHILD) {
         exec_child(&args);
     }
 

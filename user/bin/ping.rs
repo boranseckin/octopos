@@ -49,7 +49,7 @@ fn parse_echo_reply(msg: &[u8]) -> Option<(u16, u64)> {
 }
 
 fn main(args: Args) {
-    let Some(host) = args.get_str(1) else {
+    let Some(host) = args.get(0) else {
         exit_with_msg(USAGE);
     };
 
@@ -59,7 +59,7 @@ fn main(args: Args) {
     // port is ignored by ping sockets, the kernel uses the socket's ident
     let dest = SockAddr::inet(dest_ip, 0);
 
-    let count = match args.get_str(2) {
+    let count = match args.get(1) {
         Some(count) => count.parse::<u16>().unwrap_or_else(|_| {
             exit_with_msg("invalid count");
         }),

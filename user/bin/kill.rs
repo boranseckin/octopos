@@ -8,7 +8,7 @@ use user::process::{KillCause, kill};
 const USAGE: &str = "usage: kill [-cause] pid...";
 
 fn main(args: Args) {
-    let mut pids = args.args_as_str().peekable();
+    let mut pids = args.iter().peekable();
 
     let cause = match pids.next_if(|arg| arg.starts_with('-')) {
         Some(option) => option[1..]

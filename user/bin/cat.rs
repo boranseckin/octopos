@@ -18,12 +18,12 @@ fn cat(src: &mut impl Read) {
 }
 
 fn main(args: Args) {
-    if args.len() <= 1 {
+    if args.is_empty() {
         cat(&mut Stdin);
         return;
     }
 
-    for path in args.args_as_str() {
+    for path in args {
         let Ok(mut file) = File::open(path) else {
             exit_with_msg("cat: cannot open file");
         };

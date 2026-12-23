@@ -698,7 +698,7 @@ fn parse_offer(header: &BootpHeader, data: &[u8]) -> Option<Offer> {
 }
 
 fn main(args: Args) {
-    let dev = args.get_str(1).unwrap_or_else(|| exit_with_msg(USAGE));
+    let dev = args.get(0).unwrap_or_else(|| exit_with_msg(USAGE));
     let interface = match resolve_interface(dev) {
         Ok(Some(interface)) => interface,
         Ok(None) => exit_with_msg(format_args!("interface not found: {dev}")),
