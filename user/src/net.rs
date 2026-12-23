@@ -3,7 +3,8 @@ use core::time::Duration;
 use kernel::abi::{RawInterface, RawRoute, RawSockAddr, SysError};
 
 use crate::io::{self, Fd, Ioctl, ioctl};
-use crate::syscall::{as_millis_ceil, check, check_unit, raw, table_iter};
+use crate::syscall::raw::{self, check, check_unit};
+use crate::syscall::{as_millis_ceil, table_iter};
 
 pub use kernel::abi::{
     Be, EtherType, EthernetHeader, InterfaceFlag, InterfaceId, Ipv4Addr, Ipv4Cidr, Ipv4Header,

@@ -28,24 +28,8 @@ impl<'a> Path<'a> {
 }
 
 /// Validates a path string and creates a C-compatible path buffer.
-pub fn validate_path(path: &str) -> Result<[u8; MAXPATH], SysError> {
+pub(crate) fn validate_path(path: &str) -> Result<[u8; MAXPATH], SysError> {
     Ok(Path::new(path)?.as_cpath())
-}
-
-/// Converts a raw signed syscall return into `Result`, treating negative values as error codes.
-#[inline(always)]
-pub fn check(ret: isize) -> Result<usize, SysError> {
-    if ret >= 0 {
-        Ok(ret as usize)
-    } else {
-        Err(SysError::from_code((-ret) as u16))
-    }
-}
-
-/// Converts a raw syscall return into `Result<(), SysError>`.
-#[inline(always)]
-pub fn check_unit(ret: isize) -> Result<(), SysError> {
-    check(ret).map(|_| ())
 }
 
 /// Converts a `Duration` to the milliseconds a syscall takes.
@@ -87,11 +71,13 @@ pub(crate) fn table_iter<T>(
 }
 
 /// Unchecked syscalls using raw-pointers and lengths.
+/// Use [`check`](raw::check) to decode their results.
 pub mod raw {
     use core::arch::asm;
 
     use kernel::abi::{
-        InterfaceOp, ProcOp, RawInterface, RawProc, RawRoute, RawSockAddr, RouteOp, Stat, Syscall,
+        InterfaceOp, ProcOp, RawInterface, RawProc, RawRoute, RawSockAddr, RouteOp, Stat, SysError,
+        Syscall,
     };
 
     #[inline(always)]
@@ -351,5 +337,22 @@ pub mod raw {
     /// Corresponds to [`Syscall::Random`].
     pub fn random(buf: *mut u8, len: usize) -> isize {
         syscall2(Syscall::Random, buf as usize, len)
+    }
+
+    /// Converts a signed return from a raw syscall into `Result`,
+    /// treating negative values as error codes.
+    #[inline(always)]
+    pub fn check(ret: isize) -> Result<usize, SysError> {
+        if ret >= 0 {
+            Ok(ret as usize)
+        } else {
+            Err(SysError::from_code((-ret) as u16))
+        }
+    }
+
+    /// Converts a raw syscall return into `Result<(), SysError>`.
+    #[inline(always)]
+    pub(crate) fn check_unit(ret: isize) -> Result<(), SysError> {
+        check(ret).map(|_| ())
     }
 }

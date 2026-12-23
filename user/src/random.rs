@@ -1,6 +1,6 @@
 use kernel::abi::SysError;
 
-use crate::syscall::{check_unit, raw};
+use crate::syscall::raw::{self, check_unit};
 
 /// Fills `buf` with random bytes. The generator is not cryptographically secure.
 ///

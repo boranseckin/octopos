@@ -7,7 +7,8 @@ use alloc::vec::Vec;
 
 use kernel::abi::SysError;
 
-use crate::syscall::{as_millis_ceil, check, check_unit, raw, table_iter, validate_path};
+use crate::syscall::raw::{self, check, check_unit};
+use crate::syscall::{as_millis_ceil, table_iter, validate_path};
 
 pub use kernel::abi::{ExitStatus, KillCause, MAXARG, ProcName, ProcOp, ProcState, RawProc};
 

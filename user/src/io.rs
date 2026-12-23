@@ -1,7 +1,7 @@
 use kernel::abi::SysError;
 
 use crate::fs::File;
-use crate::syscall::{check, check_unit, raw};
+use crate::syscall::raw::{self, check, check_unit};
 
 pub use crate::line::LineEditor;
 pub use kernel::abi::{CONSOLE, Ioctl, NOFILE, Whence};

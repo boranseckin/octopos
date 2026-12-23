@@ -11,7 +11,8 @@ use user::net::{
     route_add, route_remove,
 };
 use user::process::uptime;
-use user::syscall::{RawSockAddr, raw};
+use user::syscall::RawSockAddr;
+use user::syscall::raw::{self, check};
 
 const ETHERTYPE_IPV4: u16 = 0x0800;
 const IPPROTO_ICMP: u8 = 1;
@@ -503,15 +504,6 @@ fn test_no_port_unreachable_for_bad_source() {
     route_remove(&fallback).expect("route_remove fallback");
 }
 
-/// Converts a raw syscall return value into a result, like the safe wrappers do.
-fn raw_result(ret: isize) -> Result<usize, SysError> {
-    if ret >= 0 {
-        Ok(ret as usize)
-    } else {
-        Err(SysError::from_code((-ret) as u16))
-    }
-}
-
 /// A send length far larger than any buffer is rejected before the kernel allocates for it.
 /// Before the limit check, this panicked the kernel and ended the whole test run.
 fn test_send_rejects_huge_length() {
@@ -522,7 +514,7 @@ fn test_send_rejects_huge_length() {
     for len in [1usize << 40, usize::MAX, 1515] {
         let ret = raw::send(socket.as_fd().as_raw(), buf.as_ptr(), len, &dest);
         assert_eq!(
-            raw_result(ret),
+            check(ret),
             Err(SysError::MessageTooLarge),
             "send of {len} bytes"
         );
@@ -812,13 +804,13 @@ fn test_rejects_nonzero_padding() {
     for (typ, addr) in cases {
         let mut raw_addr = RawSockAddr::from(addr);
 
-        let fd = raw_result(raw::socket(typ as usize, &raw_addr)).expect("zero padding must open");
+        let fd = check(raw::socket(typ as usize, &raw_addr)).expect("zero padding must open");
         close(Fd(fd)).expect("close");
 
         // the last byte is padding in both inet and link addresses
         raw_addr.data[13] = 1;
         assert_eq!(
-            raw_result(raw::socket(typ as usize, &raw_addr)),
+            check(raw::socket(typ as usize, &raw_addr)),
             Err(SysError::InvalidArgument),
             "non-zero padding must be rejected ({typ:?})"
         );

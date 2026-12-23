@@ -5,7 +5,7 @@ use user::prelude::*;
 
 use user::fs::{InodeType, link, mkdir, unlink};
 use user::io::{Whence, pipe, seek};
-use user::syscall::{check, raw};
+use user::syscall::raw::{self, check};
 
 /// Open for both reading and writing, creating the file if it doesn't exist.
 const O_CREATE_RW: usize = OpenFlag::CREATE | OpenFlag::READ_WRITE | OpenFlag::TRUNCATE;

@@ -10,7 +10,8 @@ use user::process::{
     ExitStatus, KillCause, MAXARG, exec, fork, getpid, kill, proc_iter, sleep, wait,
 };
 use user::random::random;
-use user::syscall::{Syscall, check, raw};
+use user::syscall::Syscall;
+use user::syscall::raw::{self, check};
 
 /// getpid must return a valid (non-zero) pid, and a forked child must receive a
 /// different pid from its parent.

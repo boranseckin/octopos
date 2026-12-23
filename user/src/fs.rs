@@ -3,7 +3,8 @@ use core::mem;
 use kernel::abi::SysError;
 
 use crate::io::{self, Fd, Read, Whence, Write};
-use crate::syscall::{check, check_unit, raw, validate_path};
+use crate::syscall::raw::{self, check, check_unit};
+use crate::syscall::validate_path;
 
 pub use kernel::abi::{DIRSIZE, Directory, InodeType, MAXPATH, OpenFlag, Stat};
 
