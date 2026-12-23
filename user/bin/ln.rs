@@ -6,7 +6,7 @@ use user::prelude::*;
 use user::fs::link;
 
 fn main(args: Args) {
-    if args.len() < 2 {
+    if args.len() != 3 {
         exit_with_msg("usage: ln old new");
     }
 
