@@ -478,6 +478,10 @@ fn main(_args: Args) {
         console.into_fd();
     }
 
+    // test stdin is the console and not a redirected stream.
+    // setting raw to 0 is harmless, and will be overwritten by `read_line` shortly.
+    ioctl(Fd::STDIN, Ioctl::CONSOLE_SET_RAW, 0).or_exit("sh: stdin is not a console");
+
     let mut editor = LineEditor::with_history("/etc/sh_history");
     while let Some(line) = editor.read_line("$ ") {
         if line.is_empty() {
