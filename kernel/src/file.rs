@@ -416,20 +416,23 @@ pub struct Device {
 pub struct Ioctl;
 
 impl Ioctl {
+    const CONSOLE_BASE: usize = 0x100;
+    const SOCKET_BASE: usize = 0x200;
+
     /// 1 enters raw mode, where a read returns each byte as it arrives and Ctrl-D is not end of
     /// file. 0 returns to line mode.
     /// Entering raw mode discards the unfinished line.
-    pub const CONSOLE_SET_RAW: usize = 1;
+    pub const CONSOLE_SET_RAW: usize = Self::CONSOLE_BASE + 1;
     /// Sets the process pid that Ctrl-C kills; 0 clears it.
     /// Fails with `NoProcess` for a pid that was never allocated.
-    pub const CONSOLE_SET_FG_PID: usize = 2;
+    pub const CONSOLE_SET_FG_PID: usize = Self::CONSOLE_BASE + 2;
 
     /// Returns the bound port, or the echo identifier of a ping socket.
     /// Fails with `InvalidArgument` on a packet socket.
-    pub const SOCKET_GET_PORT: usize = 3;
+    pub const SOCKET_GET_PORT: usize = Self::SOCKET_BASE + 1;
     /// Sets how long `Receive` waits before failing with `TimedOut`, in milliseconds.
     /// 0 waits forever.
-    pub const SOCKET_SET_RECV_TIMEOUT: usize = 4;
+    pub const SOCKET_SET_RECV_TIMEOUT: usize = Self::SOCKET_BASE + 2;
 }
 
 /// Console device major number
