@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use kernel::abi::SysError;
 
-use crate::syscall::{as_millis_ceil, check, check_unit, raw, validate_path};
+use crate::syscall::{as_millis_ceil, check, check_unit, raw, table_iter, validate_path};
 
 pub use kernel::abi::{ExitStatus, KillCause, MAXARG, ProcName, ProcOp, ProcState, RawProc};
 
@@ -138,8 +138,8 @@ pub fn sleep(duration: Duration) -> Result<(), SysError> {
     check_unit(raw::sleep(as_millis_ceil(duration)))
 }
 
-/// Returns the process in table slot `index`, or `None` if the slot is unused; iterate until
-/// `NoEntry`.
+/// Returns the process in table slot `index`, or `None` if the slot is unused.
+/// Iterate until `NoEntry`, or use [`proc_iter`].
 ///
 /// Corresponds to [`ProcOp::Get`].
 pub fn proc_get(index: usize) -> Result<Option<ProcInfo>, SysError> {
@@ -152,6 +152,14 @@ pub fn proc_get(index: usize) -> Result<Option<ProcInfo>, SysError> {
     }
 
     Ok(Some(ProcInfo::try_from(raw_proc)?))
+}
+
+/// Wraps [`proc_get`] to return an iterator over every process. Unused slots are skipped.
+///
+/// Iterator fetches items lazily. Processes running throughout are never skipped, but one that
+/// starts or exits during the iteration may or may not appear.
+pub fn proc_iter() -> impl Iterator<Item = Result<ProcInfo, SysError>> {
+    table_iter(proc_get).filter_map(Result::transpose)
 }
 
 /// Returns the elapsed time since boot.

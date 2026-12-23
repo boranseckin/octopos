@@ -54,6 +54,38 @@ pub(crate) fn as_millis_ceil(duration: Duration) -> usize {
     usize::try_from(duration.as_nanos().div_ceil(1_000_000)).unwrap_or(usize::MAX)
 }
 
+/// Iterates over a kernel table by calling `get` with consecutive indexes.
+/// Stops after `NoEntry`; yields other errors once, then stops.
+pub(crate) fn table_iter<T>(
+    mut get: impl FnMut(usize) -> Result<T, SysError>,
+) -> impl Iterator<Item = Result<T, SysError>> {
+    let mut index = 0;
+    let mut done = false;
+
+    core::iter::from_fn(move || {
+        if done {
+            return None;
+        }
+
+        match get(index) {
+            Ok(item) => {
+                index += 1;
+                Some(Ok(item))
+            }
+
+            Err(SysError::NoEntry) => {
+                done = true;
+                None
+            }
+
+            Err(e) => {
+                done = true;
+                Some(Err(e))
+            }
+        }
+    })
+}
+
 /// Unchecked syscalls using raw-pointers and lengths.
 pub mod raw {
     use core::arch::asm;

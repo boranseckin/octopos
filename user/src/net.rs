@@ -1,11 +1,9 @@
 use core::time::Duration;
 
-use alloc::vec::Vec;
-
 use kernel::abi::{RawInterface, RawRoute, RawSockAddr, SysError};
 
 use crate::io::{self, Fd, Ioctl, ioctl};
-use crate::syscall::{as_millis_ceil, check, check_unit, raw};
+use crate::syscall::{as_millis_ceil, check, check_unit, raw, table_iter};
 
 pub use kernel::abi::{
     Be, EtherType, EthernetHeader, InterfaceFlag, InterfaceId, Ipv4Addr, Ipv4Cidr, Ipv4Header,
@@ -136,37 +134,8 @@ pub fn receive(fd: Fd, buf: &mut [u8]) -> Result<Received<'_>, SysError> {
     })
 }
 
-/// Returns the interface at `index`; iterate until `NoEntry`, or use [`interface_iter`].
-///
-/// Corresponds to [`InterfaceOp::Get`](kernel::abi::InterfaceOp::Get).
-pub fn interface_get(index: usize) -> Result<RawInterface, SysError> {
-    let mut raw_interface = RawInterface::default();
-
-    check_unit(raw::interface_get(
-        &mut raw_interface as *mut RawInterface,
-        index,
-    ))?;
-
-    Ok(raw_interface)
-}
-
-/// Sets the IPv4 address of interface `id`. `0.0.0.0` clears it.
-///
-/// Corresponds to [`InterfaceOp::SetIpv4`](kernel::abi::InterfaceOp::SetIpv4).
-pub fn interface_set_ipv4(id: InterfaceId, addr: Ipv4Addr, prefix_len: u8) -> Result<(), SysError> {
-    let raw_interface = RawInterface {
-        id: id.0,
-        addr: addr.0,
-        prefix_len,
-        ..Default::default()
-    };
-
-    check_unit(raw::interface_set_ipv4(
-        &raw_interface as *const RawInterface,
-    ))
-}
-
-/// Returns the route at `index`, highest priority first; iterate until `NoEntry`.
+/// Returns the route at `index`, highest priority first.
+/// Iterate until `NoEntry` or use [`route_iter`].
 ///
 /// Corresponds to [`RouteOp::Get`](kernel::abi::RouteOp::Get).
 pub fn route_get(index: usize) -> Result<RouteEntry, SysError> {
@@ -175,6 +144,12 @@ pub fn route_get(index: usize) -> Result<RouteEntry, SysError> {
     check(raw::route_get(&mut raw_route as *mut RawRoute, index))?;
 
     Ok(RouteEntry::try_from(raw_route)?)
+}
+
+/// Wraps [`route_get`] to return an iterator over every route, highest priority first.
+/// Iterator fetches items lazily, so an entry can be skipped or repeated.
+pub fn route_iter() -> impl Iterator<Item = Result<RouteEntry, SysError>> {
+    table_iter(route_get)
 }
 
 /// Adds `route`; `flags` holds [`RouteFlag`] bits.
@@ -245,42 +220,25 @@ impl From<RawInterface> for Interface {
     }
 }
 
-/// Returns an iterator over every interface, in kernel order.
-/// Stops after `NoEntry`; yields other errors once, then stops.
+/// Returns the interface at `index`, in kernel order.
+/// Iterate until `NoEntry`, or use [`interface_iter`].
 ///
-/// Iterator fetches interfaces lazily, so the underlying data can change between calls to `next()`.
-/// If you need a static snapshot, use `interfaces()` instead.
-pub fn interface_iter() -> impl Iterator<Item = Result<Interface, SysError>> {
-    let mut index = 0;
-    let mut done = false;
+/// Corresponds to [`InterfaceOp::Get`](kernel::abi::InterfaceOp::Get).
+pub fn interface_get(index: usize) -> Result<Interface, SysError> {
+    let mut raw_interface = RawInterface::default();
 
-    core::iter::from_fn(move || {
-        if done {
-            return None;
-        }
+    check_unit(raw::interface_get(
+        &mut raw_interface as *mut RawInterface,
+        index,
+    ))?;
 
-        match interface_get(index) {
-            Ok(raw) => {
-                index += 1;
-                Some(Ok(Interface::from(raw)))
-            }
-
-            Err(SysError::NoEntry) => {
-                done = true;
-                None
-            }
-
-            Err(e) => {
-                done = true;
-                Some(Err(e))
-            }
-        }
-    })
+    Ok(Interface::from(raw_interface))
 }
 
-/// Returns every interface at once, in kernel order.
-pub fn interfaces() -> Result<Vec<Interface>, SysError> {
-    interface_iter().collect()
+/// Wraps [`interface_get`] to return an iterator over every interface, in kernel order.
+/// Iterator fetches items lazily, so an entry can be skipped or repeated.
+pub fn interface_iter() -> impl Iterator<Item = Result<Interface, SysError>> {
+    table_iter(interface_get)
 }
 
 /// Finds an interface with the given `id`.
@@ -305,6 +263,22 @@ pub fn loopback() -> Result<Option<Interface>, SysError> {
         // map_or(true, ..) counts Err as found
         .find(|r| r.as_ref().map_or(true, |i| i.is_loopback()))
         .transpose()
+}
+
+/// Sets the IPv4 address of interface `id`. `0.0.0.0` clears it.
+///
+/// Corresponds to [`InterfaceOp::SetIpv4`](kernel::abi::InterfaceOp::SetIpv4).
+pub fn interface_set_ipv4(id: InterfaceId, addr: Ipv4Addr, prefix_len: u8) -> Result<(), SysError> {
+    let raw_interface = RawInterface {
+        id: id.0,
+        addr: addr.0,
+        prefix_len,
+        ..Default::default()
+    };
+
+    check_unit(raw::interface_set_ipv4(
+        &raw_interface as *const RawInterface,
+    ))
 }
 
 /// Resolves the interface with the given name or numeric id.

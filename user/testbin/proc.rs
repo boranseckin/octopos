@@ -7,7 +7,7 @@ use user::prelude::*;
 
 use user::io::{close, pipe};
 use user::process::{
-    ExitStatus, KillCause, MAXARG, exec, fork, getpid, kill, proc_get, sleep, wait,
+    ExitStatus, KillCause, MAXARG, exec, fork, getpid, kill, proc_iter, sleep, wait,
 };
 use user::random::random;
 use user::syscall::{Syscall, check, raw};
@@ -184,9 +184,8 @@ fn test_kill_invalid_pid() {
 
 /// kill on a kernel thread must return not permitted.
 fn test_kill_kernel_thread() {
-    let kernel_proc = (0..)
-        .map_while(|i| proc_get(i).ok()) // Err(NoEntry) past the last slot ends the scan
-        .flatten() // skip unused slots (None)
+    let kernel_proc = proc_iter()
+        .map(|p| p.expect("proc_iter"))
         .find(|p| p.kernel)
         .expect("a kernel thread such as [net] exists");
 

@@ -3,7 +3,7 @@
 
 use user::prelude::*;
 
-use user::process::proc_get;
+use user::process::proc_iter;
 
 const PID_W: usize = 5;
 const STATE_W: usize = 8; // "runnable", "sleeping"
@@ -15,9 +15,9 @@ fn main(_args: Args) {
         "PID", "PPID", " STATE", "SIZE(K)", "NAME"
     );
 
-    for i in 0.. {
-        match proc_get(i) {
-            Ok(Some(p)) => {
+    for p in proc_iter() {
+        match p {
+            Ok(p) => {
                 let kib;
                 let size: &dyn core::fmt::Display = if p.kernel {
                     &"-"
@@ -35,10 +35,6 @@ fn main(_args: Args) {
                     p.pid, p.ppid, p.state, size, p.name,
                 )
             }
-
-            Ok(None) => {}
-
-            Err(SysError::NoEntry) => break,
 
             Err(e) => exit_with_msg(format_args!("ps: {e}")),
         }

@@ -6,7 +6,7 @@ use user::prelude::*;
 use user::dns;
 use user::fs::{mkdir, mknod};
 use user::io::{CONSOLE, close, dup};
-use user::net::interfaces;
+use user::net::interface_iter;
 use user::process::{exec, fork, wait};
 
 fn main(_args: Args) {
@@ -79,7 +79,8 @@ fn main(_args: Args) {
 user::entry!(main);
 
 fn init_dhcpc() -> Result<(), SysError> {
-    for interface in interfaces()? {
+    for interface in interface_iter() {
+        let interface = interface?;
         if interface.is_loopback() {
             continue;
         }

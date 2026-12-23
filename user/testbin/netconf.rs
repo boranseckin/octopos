@@ -5,16 +5,12 @@ use user::prelude::*;
 
 use user::net::{
     Interface, InterfaceId, RouteEntry, RouteFlag, RouteKind, RouteOwner, Socket, SocketType,
-    interface_get, interface_iter, interface_set_ipv4, loopback, route_add, route_get,
+    interface_get, interface_iter, interface_set_ipv4, loopback, route_add, route_get, route_iter,
     route_remove,
 };
-use user::syscall::RawInterface;
 
 // All tests only touch lo and routes through lo, so a failure cannot cut the host link.
 // Tests that change lo's address restore 127.0.0.1/8 before returning.
-
-const MAX_ROUTES: usize = 32;
-const MAX_IF: usize = 32;
 
 const LO_ADDR: Ipv4Addr = Ipv4Addr([127, 0, 0, 1]);
 const LO_PREFIX: u8 = 8;
@@ -33,32 +29,14 @@ const TEST_PREFIX: u8 = 16;
 const DIRECT_DEST: Ipv4Addr = Ipv4Addr([10, 98, 0, 0]);
 const DIRECT_GATEWAY: Ipv4Addr = Ipv4Addr([10, 98, 0, 1]);
 
-fn routes() -> [Option<RouteEntry>; MAX_ROUTES] {
-    let mut routes = [None; MAX_ROUTES];
-
-    for (i, route) in routes.iter_mut().enumerate() {
-        match route_get(i) {
-            Ok(r) => *route = Some(r),
-            Err(SysError::NoEntry) => break,
-            Err(e) => panic!("route_get({i}): {e:?}"),
-        }
-    }
-
-    routes
+fn routes() -> Vec<RouteEntry> {
+    route_iter().collect::<Result<_, _>>().expect("route_iter")
 }
 
-fn interfaces_raw() -> [Option<RawInterface>; MAX_IF] {
-    let mut ifs = [None; MAX_IF];
-
-    for (i, interface) in ifs.iter_mut().enumerate() {
-        match interface_get(i) {
-            Ok(raw) => *interface = Some(raw),
-            Err(SysError::NoEntry) => break,
-            Err(e) => panic!("interface_get({i}): {e:?}"),
-        }
-    }
-
-    ifs
+fn interfaces() -> Vec<Interface> {
+    interface_iter()
+        .collect::<Result<_, _>>()
+        .expect("interface_iter")
 }
 
 fn lo() -> Interface {
@@ -84,7 +62,7 @@ fn find_route(
     gateway: Option<Ipv4Addr>,
     interface_id: InterfaceId,
 ) -> Option<RouteEntry> {
-    routes().into_iter().flatten().find(|r| {
+    routes().into_iter().find(|r| {
         r.dest_ip == dest_ip
             && r.prefix_len == prefix_len
             && r.gateway == gateway
@@ -105,13 +83,8 @@ fn same_route(a: &RouteEntry, b: &RouteEntry) -> bool {
 }
 
 /// True if both tables hold the same routes, in any order.
-fn same_routes(a: &[Option<RouteEntry>], b: &[Option<RouteEntry>]) -> bool {
-    let count = |t: &[Option<RouteEntry>]| t.iter().flatten().count();
-
-    count(a) == count(b)
-        && a.iter()
-            .flatten()
-            .all(|ra| b.iter().flatten().any(|rb| same_route(ra, rb)))
+fn same_routes(a: &[RouteEntry], b: &[RouteEntry]) -> bool {
+    a.len() == b.len() && a.iter().all(|ra| b.iter().any(|rb| same_route(ra, rb)))
 }
 
 /// Static route to `TEST_DEST` via `LO_GATEWAY` on lo.
@@ -162,8 +135,8 @@ fn restore_lo() {
 
 /// lo is listed with its fixed address and flags, and listing stops with NoEntry.
 fn test_interface_list() {
-    let ifs = interfaces_raw();
-    let count = ifs.iter().flatten().count();
+    let interfaces = interfaces();
+    let count = interfaces.len();
     assert!(count >= 1, "at least lo must be listed");
 
     let lo = lo();
@@ -177,14 +150,14 @@ fn test_interface_list() {
     assert_eq!(cidr.prefix_len, LO_PREFIX, "lo prefix mismatch");
 
     // ids are unique
-    for (i, a) in ifs.iter().flatten().enumerate() {
-        for b in ifs.iter().flatten().skip(i + 1) {
+    for (i, a) in interfaces.iter().enumerate() {
+        for b in interfaces.iter().skip(i + 1) {
             assert_ne!(a.id, b.id, "interface ids must be unique");
         }
     }
 
     assert_eq!(
-        interface_get(count).map(|raw| raw.id),
+        interface_get(count).map(|i| i.id),
         Err(SysError::NoEntry),
         "past the end must return NoEntry"
     );
@@ -204,7 +177,7 @@ fn test_route_list_kernel_routes() {
     assert_eq!(subnet.owner, RouteOwner::Kernel, "subnet route owner");
     assert_eq!(subnet.kind, RouteKind::Unicast, "subnet route kind");
 
-    let count = routes().iter().flatten().count();
+    let count = routes().len();
     assert_eq!(
         route_get(count).map(|r| r.metric),
         Err(SysError::NoEntry),
@@ -238,7 +211,6 @@ fn test_route_add_replace_remove() {
 
     let count = routes()
         .iter()
-        .flatten()
         .filter(|r| r.dest_ip == TEST_DEST && r.prefix_len == TEST_PREFIX)
         .count();
     assert_eq!(count, 1, "replace must not add a second route");
@@ -263,7 +235,7 @@ fn test_route_is_used() {
 
     // with a default route (e.g. from DHCP) every destination is reachable, so only check
     // unreachability when there is none
-    let has_default = routes().iter().flatten().any(|r| r.prefix_len == 0);
+    let has_default = routes().iter().any(|r| r.prefix_len == 0);
     if !has_default {
         assert_eq!(
             socket.send(b"x", dest),
@@ -566,7 +538,7 @@ fn test_set_ipv4_prunes_stale_routes() {
                       prefix_len: u8,
                       gateway: Option<Ipv4Addr>,
                       interface_id: InterfaceId| {
-        pruned.into_iter().flatten().find(|r| {
+        pruned.iter().find(|r| {
             r.dest_ip == dest_ip
                 && r.prefix_len == prefix_len
                 && r.gateway == gateway
@@ -725,7 +697,7 @@ fn test_clear_and_restore() {
 
     let cleared = lo();
     let unconfigured = !cleared.is_configured();
-    let no_routes = routes().iter().flatten().all(|r| r.interface_id != lo_id());
+    let no_routes = routes().iter().all(|r| r.interface_id != lo_id());
 
     // restore before asserting, so a failure here does not leave lo broken
     restore_lo();

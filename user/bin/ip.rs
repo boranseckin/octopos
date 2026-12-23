@@ -5,8 +5,8 @@
 use user::prelude::*;
 
 use user::net::{
-    Interface, Ipv4Cidr, RouteEntry, RouteFlag, RouteKind, RouteOwner, interface_set_ipv4,
-    interfaces, resolve_interface, route_add, route_get, route_remove,
+    Interface, Ipv4Cidr, RouteEntry, RouteFlag, RouteKind, RouteOwner, interface_iter,
+    interface_set_ipv4, resolve_interface, route_add, route_iter, route_remove,
 };
 
 const USAGE: &str = "usage: ip addr
@@ -74,10 +74,9 @@ fn print_row<const N: usize>(cells: [&str; N], widths: &[usize; N]) {
 }
 
 fn addr_list_cmd() {
-    let rows: Vec<_> = interfaces()
-        .unwrap_or_else(|e| exit_with_msg(e))
-        .iter()
+    let rows: Vec<_> = interface_iter()
         .map(|i| {
+            let i = i.unwrap_or_else(|e| exit_with_msg(e));
             let addr = i
                 .ipv4
                 .map_or_else(|| "unconfigured".to_string(), |c| c.to_string());
@@ -123,21 +122,14 @@ fn addr_clear_cmd(rest: &mut impl Iterator<Item = &str>) {
 
 fn route_list_cmd() {
     // collect interfaces once and search over it
-    let interfaces = interfaces().unwrap_or_else(|e| exit_with_msg(e));
+    let interfaces: Vec<_> = interface_iter()
+        .collect::<Result<_, _>>()
+        .unwrap_or_else(|e| exit_with_msg(e));
 
-    let mut routes = Vec::new();
-
-    for i in 0.. {
-        match route_get(i) {
-            Ok(r) => routes.push(r),
-            Err(SysError::NoEntry) => break,
-            Err(e) => exit_with_msg(e),
-        }
-    }
-
-    let rows: Vec<_> = routes
-        .iter()
+    let rows: Vec<_> = route_iter()
         .map(|route| {
+            let route = route.unwrap_or_else(|e| exit_with_msg(e));
+
             let addr = Ipv4Cidr {
                 addr: route.dest_ip,
                 prefix_len: route.prefix_len,
@@ -149,7 +141,8 @@ fn route_list_cmd() {
 
             let interface = interfaces.iter().find(|&i| i.id == route.interface_id);
 
-            // interface might not exist, since it might change from when we called interfaces() to route_get()
+            // interface might not exist
+            // it might change from when we called interface_iter() to route_iter().next()
             let device =
                 interface.map_or_else(|| route.interface_id.to_string(), |i| i.name().to_string());
 

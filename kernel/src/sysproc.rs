@@ -11,9 +11,9 @@ use crate::trap::{TICKS, ms_to_ticks, ticks_to_ms};
 /// Operations of [`Syscall::Proc`](crate::syscall::Syscall::Proc).
 #[repr(usize)]
 pub enum ProcOp {
-    /// Writes the process table slot at index `a2` into `a1`. Indices run from 0 to `NoEntry`;
-    /// an unused slot is written zeroed, with state `Unused`. The table may change between calls,
-    /// so a listing can skip or repeat a process.
+    /// Writes the process table slot at index `a2` into `a1`.
+    /// Indices run from 0 to `NoEntry`; an unused slot is written zeroed, with state `Unused`.
+    /// The listing could miss a process that started or exited during iteration.
     Get = 1,
 }
 
