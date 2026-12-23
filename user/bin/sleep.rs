@@ -7,19 +7,20 @@ use user::prelude::*;
 
 use user::process::sleep;
 
+const USAGE: &str = "usage: sleep <seconds>";
+
 fn main(args: Args) {
     if args.len() != 1 {
-        exit_with_msg("usage: sleep <seconds>");
+        exit_with_msg(USAGE);
     }
 
-    let Some(secs) = args.get(0).and_then(|s| s.parse().ok()) else {
-        exit_with_msg("sleep: invalid duration");
-    };
+    let secs = args.get(0).expect("one argument");
+    let secs = secs
+        .parse()
+        .ok()
+        .or_exit(format_args!("sleep: invalid duration {secs}"));
 
-    if let Err(e) = sleep(Duration::from_secs(secs)) {
-        eprintln!("sleep: {}", e);
-        exit(1);
-    }
+    sleep(Duration::from_secs(secs)).or_exit("sleep: cannot sleep");
 }
 
 user::entry!(main);

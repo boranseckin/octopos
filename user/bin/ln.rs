@@ -5,17 +5,17 @@ use user::prelude::*;
 
 use user::fs::link;
 
+const USAGE: &str = "usage: ln <source> <target>";
+
 fn main(args: Args) {
     if args.len() != 2 {
-        exit_with_msg("usage: ln old new");
+        exit_with_msg(USAGE);
     }
 
-    let old = args.get(0).expect("old to be str");
-    let new = args.get(1).expect("new to be str");
+    let src = args.get(0).expect("args length checked");
+    let dst = args.get(1).expect("args length checked");
 
-    if let Err(e) = link(old, new) {
-        eprintln!("ln: {} ({} -> {})", e, old, new);
-    }
+    link(src, dst).or_exit(format_args!("ln: failed to link {src} to {dst}"))
 }
 
 user::entry!(main);

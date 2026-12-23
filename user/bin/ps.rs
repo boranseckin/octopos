@@ -36,7 +36,7 @@ fn main(_args: Args) {
                 )
             }
 
-            Err(e) => exit_with_msg(format_args!("ps: {e}")),
+            Err(e) => exit_with_msg(format_args!("ps: cannot list processes ({e})")),
         }
     }
 }

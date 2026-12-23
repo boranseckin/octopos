@@ -392,7 +392,7 @@ impl Client {
 
 fn jittered(interval: Duration) -> Duration {
     let mut rand = [0u8; 2];
-    random(&mut rand).unwrap_or_else(|e| exit_with_msg(e));
+    random(&mut rand).or_exit("dhcpc: cannot get random");
     let rand = u16::from_be_bytes(rand);
 
     // random u16 -> 0..=2000 ms, then shift down by JITTER
@@ -543,19 +543,19 @@ fn transmit(socket: &Socket, interface: &Interface, buf: &[u8]) {
         buf,
         SockAddr::link(Some(interface.id), Some(EtherType::Ipv4 as u16)),
     ) {
-        println!("dhcpc: cannot send packet: {e}");
+        println!("dhcpc: cannot send packet ({e})");
     }
 }
 
 fn new_xid() -> u32 {
     let mut bytes = [0u8; 4];
-    random(&mut bytes).unwrap_or_else(|e| exit_with_msg(e));
+    random(&mut bytes).or_exit("dhcpc: cannot get random");
     u32::from_ne_bytes(bytes)
 }
 
 fn apply(interface: &Interface, offer: &Offer) {
     interface_set_ipv4(interface.id, offer.addr, offer.prefix_len)
-        .unwrap_or_else(|e| exit_with_msg(e));
+        .or_exit("dhcpc: cannot set address");
 
     if let Some(router) = offer.router
         && let Err(e) = route_add(
@@ -573,7 +573,7 @@ fn apply(interface: &Interface, offer: &Offer) {
         )
     {
         // address is still valid, so log the error and carry on.
-        println!("dhcpc: cannot add default route for router ({router}): {e}");
+        println!("dhcpc: cannot add default route for router {router} ({e})");
     }
 
     if let Err(e) = dns::set_servers(
@@ -584,7 +584,7 @@ fn apply(interface: &Interface, offer: &Offer) {
             .collect::<Vec<_>>()
             .as_slice(),
     ) {
-        println!("dhcpc: cannot set dns servers: {e}");
+        println!("dhcpc: cannot set dns servers ({e})");
     }
 }
 
@@ -603,15 +603,15 @@ fn unapply(interface: &Interface, last_offer: &Option<Offer>) {
             pref_src: None,
         }) {
             Ok(_) | Err(SysError::NoEntry) => {}
-            Err(e) => exit_with_msg(e),
+            Err(e) => exit_with_msg(format_args!("dhcpc: cannot remove route ({e})")),
         }
     }
 
     if let Err(e) = dns::set_servers(&[]) {
-        println!("dhcpc: cannot clear dns servers: {e}");
+        println!("dhcpc: cannot clear dns servers ({e})");
     }
 
-    interface_set_ipv4(interface.id, Ipv4Addr::UNSPECIFIED, 0).unwrap_or_else(|e| exit_with_msg(e));
+    interface_set_ipv4(interface.id, Ipv4Addr::UNSPECIFIED, 0).or_exit("dhcpc: cannot set address");
 }
 
 /// Parses a full ethernet frame and returns BootpHeader and DHCP data if valid and addressed to us.
@@ -698,18 +698,16 @@ fn parse_offer(header: &BootpHeader, data: &[u8]) -> Option<Offer> {
 }
 
 fn main(args: Args) {
-    let dev = args.get(0).unwrap_or_else(|| exit_with_msg(USAGE));
-    let interface = match resolve_interface(dev) {
-        Ok(Some(interface)) => interface,
-        Ok(None) => exit_with_msg(format_args!("interface not found: {dev}")),
-        Err(e) => exit_with_msg(e),
-    };
+    let dev = args.get(0).or_exit(USAGE);
+    let interface = resolve_interface(dev)
+        .or_exit("dhcpc: cannot resolve interface")
+        .or_exit(format_args!("dhcpc: interface not found ({dev})"));
 
     let socket = Socket::new(
         SocketType::Packet,
         SockAddr::link(Some(interface.id), Some(EtherType::Ipv4 as u16)),
     )
-    .unwrap_or_else(|e| exit_with_msg(e));
+    .or_exit("dhcpc: cannot open packet socket");
 
     // reserve the port on this interface so that kernel does not assume port unreachable
     // must be bound to a name: `let _ =` would drop the socket and release the port immediately
@@ -717,7 +715,7 @@ fn main(args: Args) {
         SocketType::Udp,
         SockAddr::inet_on(Ipv4Addr::UNSPECIFIED, CLIENT_PORT, interface.id),
     )
-    .unwrap_or_else(|e| exit_with_msg(e));
+    .or_exit("dhcpc: cannot bind client port");
 
     let mut client = Client {
         socket,
@@ -746,12 +744,12 @@ fn main(args: Args) {
         client
             .socket
             .set_recv_timeout(Some(remaining))
-            .unwrap_or_else(|e| exit_with_msg(e));
+            .or_exit("dhcpc: cannot set receive timeout");
 
         match client.socket.receive(&mut buf) {
             Ok(r) => client.on_reply(r.data, r.src.mac().expect("link addr")),
             Err(SysError::TimedOut) => client.on_timeout(uptime()),
-            Err(e) => exit_with_msg(e),
+            Err(e) => exit_with_msg(format_args!("dhcpc: cannot receive ({e})")),
         };
     }
 }

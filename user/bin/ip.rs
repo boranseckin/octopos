@@ -13,8 +13,8 @@ const USAGE: &str = "usage: ip addr
        ip addr set <dev> <addr>/<prefix>
        ip addr clear <dev>
        ip route
-       ip route add <dest>/<prefix> [via <gw>] dev <dev> [metric <n>] [src <addr>] [replace]
-       ip route remove <dest>/<prefix> [via <gw>] dev <dev>";
+       ip route add <dest>/<prefix> [via <gateway>] dev <dev> [metric <n>] [src <addr>] [replace]
+       ip route remove <dest>/<prefix> [via <gateway>] dev <dev>";
 
 const DEFAULT_METRIC: u32 = 100;
 
@@ -35,15 +35,13 @@ fn main(args: Args) {
 user::entry!(main);
 
 fn resolve_dev(dev: &str) -> Interface {
-    match resolve_interface(dev) {
-        Ok(Some(interface)) => interface,
-        Ok(None) => exit_with_msg(format_args!("unknown device: {dev}")),
-        Err(e) => exit_with_msg(e),
-    }
+    resolve_interface(dev)
+        .or_exit("cannot resolve interface")
+        .or_exit(format_args!("unknown device ({dev})"))
 }
 
 fn next_arg<'a>(rest: &mut impl Iterator<Item = &'a str>) -> &'a str {
-    rest.next().unwrap_or_else(|| exit_with_msg(USAGE))
+    rest.next().or_exit(USAGE)
 }
 
 fn print_table<const N: usize>(header: [&str; N], rows: &[[String; N]]) {
@@ -76,7 +74,7 @@ fn print_row<const N: usize>(cells: [&str; N], widths: &[usize; N]) {
 fn addr_list_cmd() {
     let rows: Vec<_> = interface_iter()
         .map(|i| {
-            let i = i.unwrap_or_else(|e| exit_with_msg(e));
+            let i = i.or_exit("cannot list interfaces");
             let addr = i
                 .ipv4
                 .map_or_else(|| "unconfigured".to_string(), |c| c.to_string());
@@ -104,31 +102,34 @@ fn addr_list_cmd() {
 
 fn addr_set_cmd(rest: &mut impl Iterator<Item = &str>) {
     let interface = resolve_dev(next_arg(rest));
-    let Ipv4Cidr { addr, prefix_len } = next_arg(rest)
+
+    let text = next_arg(rest);
+    let Ipv4Cidr { addr, prefix_len } = text
         .parse()
-        .unwrap_or_else(|_| exit_with_msg("invalid address"));
+        .ok()
+        .or_exit(format_args!("invalid address {text}"));
 
     if addr == Ipv4Addr::UNSPECIFIED {
         exit_with_msg("use `ip addr clear` to remove an address");
     }
 
-    interface_set_ipv4(interface.id, addr, prefix_len).unwrap_or_else(|e| exit_with_msg(e))
+    interface_set_ipv4(interface.id, addr, prefix_len).or_exit("cannot set address")
 }
 
 fn addr_clear_cmd(rest: &mut impl Iterator<Item = &str>) {
     let interface = resolve_dev(next_arg(rest));
-    interface_set_ipv4(interface.id, Ipv4Addr::UNSPECIFIED, 0).unwrap_or_else(|e| exit_with_msg(e))
+    interface_set_ipv4(interface.id, Ipv4Addr::UNSPECIFIED, 0).or_exit("cannot clear address")
 }
 
 fn route_list_cmd() {
     // collect interfaces once and search over it
     let interfaces: Vec<_> = interface_iter()
         .collect::<Result<_, _>>()
-        .unwrap_or_else(|e| exit_with_msg(e));
+        .or_exit("cannot list interfaces");
 
     let rows: Vec<_> = route_iter()
         .map(|route| {
-            let route = route.unwrap_or_else(|e| exit_with_msg(e));
+            let route = route.or_exit("cannot list routes");
 
             let addr = Ipv4Cidr {
                 addr: route.dest_ip,
@@ -185,12 +186,14 @@ fn route_list_cmd() {
     );
 }
 
-/// Parses `<dest>/<prefix> [via <gw>] dev <dev> [metric <n>] [src <addr>] [replace]`.
+/// Parses `<dest>/<prefix> [via <gateway>] dev <dev> [metric <n>] [src <addr>] [replace]`.
 /// `metric`, `src` and `replace` are only accepted when `minimum` is unset (for `add`).
 fn parse_route(rest: &mut impl Iterator<Item = &str>, minimum: bool) -> (RouteEntry, bool) {
-    let Ipv4Cidr { addr, prefix_len } = next_arg(rest)
+    let text = next_arg(rest);
+    let Ipv4Cidr { addr, prefix_len } = text
         .parse()
-        .unwrap_or_else(|_| exit_with_msg("invalid destination address"));
+        .ok()
+        .or_exit(format_args!("invalid destination address {text}"));
 
     let mut gateway = None;
     let mut interface = None;
@@ -201,23 +204,27 @@ fn parse_route(rest: &mut impl Iterator<Item = &str>, minimum: bool) -> (RouteEn
     while let Some(keyword) = rest.next() {
         match keyword {
             "via" => {
+                let text = next_arg(rest);
                 gateway = Some(
-                    next_arg(rest)
-                        .parse()
-                        .unwrap_or_else(|_| exit_with_msg("invalid gateway address")),
+                    text.parse()
+                        .ok()
+                        .or_exit(format_args!("invalid gateway address {text}")),
                 )
             }
             "dev" => interface = Some(resolve_dev(next_arg(rest))),
             "metric" if !minimum => {
-                metric = next_arg(rest)
+                let text = next_arg(rest);
+                metric = text
                     .parse()
-                    .unwrap_or_else(|_| exit_with_msg("invalid metric"))
+                    .ok()
+                    .or_exit(format_args!("invalid metric {text}"))
             }
             "src" if !minimum => {
+                let text = next_arg(rest);
                 pref_src = Some(
-                    next_arg(rest)
-                        .parse()
-                        .unwrap_or_else(|_| exit_with_msg("invalid src address")),
+                    text.parse()
+                        .ok()
+                        .or_exit(format_args!("invalid src address {text}")),
                 );
             }
             "replace" if !minimum => replace = true,
@@ -225,9 +232,7 @@ fn parse_route(rest: &mut impl Iterator<Item = &str>, minimum: bool) -> (RouteEn
         }
     }
 
-    let Some(interface) = interface else {
-        exit_with_msg("dev is required");
-    };
+    let interface = interface.or_exit("dev is required");
 
     let route = RouteEntry {
         dest_ip: addr,
@@ -251,7 +256,7 @@ fn route_error(e: SysError) -> ! {
         SysError::InvalidArgument => exit_with_msg(
             "invalid route (host bits set in destination, or gateway not reachable on dev)",
         ),
-        e => exit_with_msg(e),
+        e => exit_with_msg(format_args!("cannot change route ({e})")),
     }
 }
 

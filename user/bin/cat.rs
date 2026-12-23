@@ -9,10 +9,9 @@ fn cat(src: &mut impl Read) {
     let mut buf = [0u8; 512];
 
     loop {
-        match src.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => Stdout.write_all(&buf[..n]).expect("cat: write error"),
-            Err(_) => exit_with_msg("cat: read error"),
+        match src.read(&mut buf).or_exit("cat: read error") {
+            0 => break,
+            n => Stdout.write_all(&buf[..n]).or_exit("cat: write error"),
         }
     }
 }
@@ -24,10 +23,7 @@ fn main(args: Args) {
     }
 
     for path in args {
-        let Ok(mut file) = File::open(path) else {
-            exit_with_msg("cat: cannot open file");
-        };
-
+        let mut file = File::open(path).or_exit(format_args!("cat: cannot open {path}"));
         cat(&mut file);
     }
 }

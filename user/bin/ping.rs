@@ -9,7 +9,7 @@ use user::dns;
 use user::net::{Socket, SocketType};
 use user::process::{sleep, uptime};
 
-const USAGE: &str = "usage: ping <host> [count]";
+const USAGE: &str = "usage: ping <host> [<count>]";
 
 const DEFAULT_COUNT: u16 = 4;
 
@@ -49,34 +49,30 @@ fn parse_echo_reply(msg: &[u8]) -> Option<(u16, u64)> {
 }
 
 fn main(args: Args) {
-    let Some(host) = args.get(0) else {
-        exit_with_msg(USAGE);
-    };
+    let host = args.get(0).or_exit(USAGE);
 
-    let dest_ip = dns::resolve_host(host)
-        .unwrap_or_else(|e| exit_with_msg(format_args!("ping: {host}: {e}")));
+    let dest_ip = dns::resolve_host(host).or_exit(format_args!("cannot resolve {host}"));
 
     // port is ignored by ping sockets, the kernel uses the socket's ident
     let dest = SockAddr::inet(dest_ip, 0);
 
     let count = match args.get(1) {
-        Some(count) => count.parse::<u16>().unwrap_or_else(|_| {
-            exit_with_msg("invalid count");
-        }),
+        Some(count) => count
+            .parse::<u16>()
+            .or_exit(format_args!("invalid count {count}")),
         None => DEFAULT_COUNT,
     };
 
     println!("pinging {host} ({dest_ip})");
 
-    let socket =
-        Socket::new(SocketType::Ping, SockAddr::any_inet()).unwrap_or_else(|e| exit_with_msg(e));
+    let socket = Socket::new(SocketType::Ping, SockAddr::any_inet()).or_exit("cannot open socket");
     socket
         .set_recv_timeout(Some(Duration::from_secs(1)))
-        .unwrap_or_else(|e| exit_with_msg(e));
+        .or_exit("cannot set receive timeout");
 
     for seq in 0..count {
         let msg = echo_request(seq, uptime().as_millis() as u64);
-        socket.send(&msg, dest).unwrap_or_else(|e| exit_with_msg(e));
+        socket.send(&msg, dest).or_exit("cannot send");
 
         // skip stale replies to earlier requests until ours arrives
         let mut buf = [0u8; 64];
@@ -87,7 +83,7 @@ fn main(args: Args) {
                     println!("request timeout for seq={}", seq);
                     break;
                 }
-                Err(e) => exit_with_msg(e),
+                Err(e) => exit_with_msg(format_args!("cannot receive ({e})")),
             };
 
             let (ip, _) = reply.src.ip_port().expect("inet socket");

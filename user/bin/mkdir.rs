@@ -5,16 +5,15 @@ use user::prelude::*;
 
 use user::fs::mkdir;
 
+const USAGE: &str = "usage: mkdir <directory>...";
+
 fn main(args: Args) {
     if args.is_empty() {
-        exit_with_msg("usage: mkdir directory...");
+        exit_with_msg(USAGE);
     }
 
     for dir in args {
-        if let Err(e) = mkdir(dir) {
-            eprintln!("mkdir: {} ({})", e, dir);
-            break;
-        }
+        mkdir(dir).or_exit(format_args!("mkdir: failed to create {dir}"));
     }
 }
 

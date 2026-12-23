@@ -13,7 +13,8 @@ fn wc(src: &mut impl Read, name: &str) {
 
     let mut buf = [0u8; 512];
 
-    while let Ok(n) = src.read(&mut buf) {
+    loop {
+        let n = src.read(&mut buf).or_exit("wc: read error");
         if n == 0 {
             println!("{} {} {} {}", l, w, c, name);
             return;
@@ -51,8 +52,6 @@ fn wc(src: &mut impl Read, name: &str) {
             }
         }
     }
-
-    exit_with_msg("wc: read error");
 }
 
 fn main(args: Args) {
@@ -62,10 +61,7 @@ fn main(args: Args) {
     }
 
     for name in args {
-        let Ok(mut file) = File::open(name) else {
-            eprintln!("wc: cannot open {}", name);
-            exit(1);
-        };
+        let mut file = File::open(name).or_exit(format_args!("wc: cannot open {name}"));
         wc(&mut file, name);
     }
 }

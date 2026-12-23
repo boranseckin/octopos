@@ -5,16 +5,15 @@ use user::prelude::*;
 
 use user::fs::unlink;
 
+const USAGE: &str = "usage: rm <file>...";
+
 fn main(args: Args) {
     if args.is_empty() {
-        exit_with_msg("usage: rm files...");
+        exit_with_msg(USAGE);
     }
 
     for name in args {
-        if let Err(e) = unlink(name) {
-            eprintln!("rm: {} ({})", e, name);
-            break;
-        }
+        unlink(name).or_exit(format_args!("rm: cannot remove {name}"));
     }
 }
 

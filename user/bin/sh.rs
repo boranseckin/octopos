@@ -236,7 +236,7 @@ impl<'a> Parser<'a> {
             self.next_token();
             let cmd = self.parse_line(depth + 1)?;
             if self.peek_token() != Some(")") {
-                exit_with_msg("sh: syntax error: expected ')'");
+                exit_with_msg("sh: syntax error (expected ')')");
             }
             self.next_token();
             return Some(self.parse_redirects(cmd));
@@ -273,9 +273,9 @@ impl<'a> Parser<'a> {
             match token {
                 "<" => {
                     self.next_token();
-                    let file = self.next_token().unwrap_or_else(|| {
-                        exit_with_msg("sh: syntax error: missing file after '<'")
-                    });
+                    let file = self
+                        .next_token()
+                        .or_exit("sh: syntax error (missing file after '<')");
                     let inner = self.alloc_cmd(cmd);
                     cmd = CommandType::Redirect {
                         cmd: inner,
@@ -286,9 +286,9 @@ impl<'a> Parser<'a> {
                 }
                 ">" => {
                     self.next_token();
-                    let file = self.next_token().unwrap_or_else(|| {
-                        exit_with_msg("sh: syntax error: missing file after '>'")
-                    });
+                    let file = self
+                        .next_token()
+                        .or_exit("sh: syntax error (missing file after '>')");
                     let inner = self.alloc_cmd(cmd);
                     cmd = CommandType::Redirect {
                         cmd: inner,
@@ -299,9 +299,9 @@ impl<'a> Parser<'a> {
                 }
                 ">>" => {
                     self.next_token();
-                    let file = self.next_token().unwrap_or_else(|| {
-                        exit_with_msg("sh: syntax error: missing file after '>>'")
-                    });
+                    let file = self
+                        .next_token()
+                        .or_exit("sh: syntax error (missing file after '>>')");
                     let inner = self.alloc_cmd(cmd);
                     cmd = CommandType::Redirect {
                         cmd: inner,
@@ -320,7 +320,7 @@ impl<'a> Parser<'a> {
     fn parse(&mut self) -> Option<CommandType<'a>> {
         let line = self.parse_line(0);
         if let Some(t) = self.peek_token() {
-            exit_with_msg(format_args!("sh: syntax error: unexpected '{t}'"));
+            exit_with_msg(format_args!("sh: syntax error (unexpected '{t}')"));
         }
         line
     }
@@ -351,11 +351,9 @@ fn run_cmd(cmd: CommandType, arena: &Arena) -> ! {
                 mode,
                 fd,
             } => {
-                close(fd).expect("sh: redirected fd is stdin or stdout, which are open");
-                let Ok(opened) = File::open_with(file, mode) else {
-                    eprintln!("sh: cannot open {}", file);
-                    exit(1);
-                };
+                close(fd).expect("redirected fd is stdin or stdout, which are open");
+                let opened =
+                    File::open_with(file, mode).or_exit(format_args!("sh: cannot open {file}"));
 
                 // The file took the lowest free fd, so now fd 0 or 1 points to it.
                 // Release ownership so that it stays open across exec.
@@ -364,31 +362,37 @@ fn run_cmd(cmd: CommandType, arena: &Arena) -> ! {
             }
 
             CommandType::Pipe { left, right } => {
-                let (read_file, write_file) = pipe().expect("sh: pipe failed");
+                let (read_file, write_file) = pipe().or_exit("sh: cannot create pipe");
 
                 // exec does not run destructors, so each child drops the pipe ends it does not use
                 // explicitly. A write end left open would keep the reader from ever seeing EOF.
-                if fork().expect("sh: fork failed") == 0 {
+                if fork().or_exit("sh: cannot fork") == 0 {
                     // won't read from pipe, close read side
                     drop(read_file);
                     // close STDOUT to free fd 1
-                    close(Fd::STDOUT).expect("sh: stdout is open");
+                    close(Fd::STDOUT).expect("stdout to be open");
                     // dup the write end into the lowest free fd (1)
                     // into_fd keeps it open after the clone
-                    write_file.try_clone().expect("sh: dup failed").into_fd();
+                    write_file
+                        .try_clone()
+                        .or_exit("sh: cannot duplicate write end")
+                        .into_fd();
                     // won't need the original fd anymore
                     drop(write_file);
 
                     // exec writes to STDOUT will go to fd 1, which is now the pipe
                     arena.node(left)
-                } else if fork().expect("sh: fork failed") == 0 {
+                } else if fork().or_exit("sh: cannot fork") == 0 {
                     // won't write to pipe, close write side
                     drop(write_file);
                     // close STDIN to free fd 0
-                    close(Fd::STDIN).expect("sh: stdin is open");
+                    close(Fd::STDIN).expect("stdin to be open");
                     // dup the read end into the lowest free fd (0)
                     // into_fd keeps it open after the clone
-                    read_file.try_clone().expect("sh: dup failed").into_fd();
+                    read_file
+                        .try_clone()
+                        .or_exit("sh: cannot duplicate read end")
+                        .into_fd();
                     // won't need the original fd anymore
                     drop(read_file);
 
@@ -398,28 +402,28 @@ fn run_cmd(cmd: CommandType, arena: &Arena) -> ! {
                     // parent closes pipes before waiting, or the right side would never see EOF
                     drop(read_file);
                     drop(write_file);
-                    let (_, status1) = wait().expect("sh: wait failed");
+                    let (_, status1) = wait().or_exit("sh: cannot wait");
                     report(status1);
-                    let (_, status2) = wait().expect("sh: wait failed");
+                    let (_, status2) = wait().or_exit("sh: cannot wait");
                     report(status2);
                     exit(0);
                 }
             }
 
             CommandType::List { left, right } => {
-                let pid = fork().expect("sh: fork failed");
+                let pid = fork().or_exit("sh: cannot fork");
 
                 if pid == 0 {
                     arena.node(left)
                 } else {
-                    let (_, status) = wait().expect("sh: wait failed");
+                    let (_, status) = wait().or_exit("sh: cannot wait");
                     report(status);
                     arena.node(right)
                 }
             }
 
             CommandType::Background { cmd } => {
-                let pid = fork().expect("sh: fork failed");
+                let pid = fork().or_exit("sh: cannot fork");
 
                 if pid == 0 {
                     arena.node(cmd)
@@ -445,9 +449,8 @@ fn exec_cmd(cmd: &str, args: &[&str]) -> ! {
     path_buf[1..1 + cmd.len()].copy_from_slice(cmd.as_bytes());
     let path_str = unsafe { core::str::from_utf8_unchecked(&path_buf[..1 + cmd.len()]) };
 
-    exec(path_str, args);
-    eprintln!("sh: exec failed {}", cmd);
-    exit(1);
+    let err = exec(path_str, args);
+    exit_with_msg(format_args!("sh: cannot execute {cmd} ({err})"));
 }
 
 fn report(status: ExitStatus) {
@@ -463,9 +466,8 @@ fn report(status: ExitStatus) {
 fn main(_args: Args) {
     // ensure that three file descriptors are open
     loop {
-        let Ok(console) = File::open_with("console", OpenFlag::READ_WRITE) else {
-            exit_with_msg("sh: cannot open console");
-        };
+        let console =
+            File::open_with("console", OpenFlag::READ_WRITE).or_exit("sh: cannot open console");
 
         // All three are open once the console lands above them; drop closes that extra one.
         if console.as_fd().as_raw() >= 3 {
@@ -491,25 +493,31 @@ fn main(_args: Args) {
                 // chdir must happen from the parent, do not fork
                 let path = tokenizer.next_token().unwrap_or("/");
                 if let Err(e) = chdir(path) {
-                    eprintln!("cd: {} {}", path, e);
+                    eprintln!("sh: cannot change to directory {} ({})", path, e);
                 }
             }
 
             Some(_) => {
                 // Fork first, then parse & execute in child
-                let pid = fork().expect("sh: fork failed");
+                let pid = match fork() {
+                    Ok(p) => p,
+                    Err(e) => {
+                        eprintln!("sh: cannot fork ({e})");
+                        continue;
+                    }
+                };
 
                 if pid == 0 {
                     let mut parser = Parser::new(line);
-                    if let Some(root) = parser.parse() {
-                        run_cmd(root, &parser.arena);
-                    }
-                    exit_with_msg("sh: syntax error");
+                    let root = parser.parse().or_exit("sh: syntax error");
+                    run_cmd(root, &parser.arena);
                 } else {
-                    ioctl(Fd::STDIN, Ioctl::CONSOLE_SET_FG_PID, pid).expect("sh: ioctl failed");
-                    let (_, cause) = wait().expect("sh: wait failed");
+                    ioctl(Fd::STDIN, Ioctl::CONSOLE_SET_FG_PID, pid)
+                        .or_exit("sh: cannot set console pid");
+                    let (_, cause) = wait().or_exit("sh: cannot wait");
                     report(cause);
-                    ioctl(Fd::STDIN, Ioctl::CONSOLE_SET_FG_PID, 0).expect("sh: ioctl failed");
+                    ioctl(Fd::STDIN, Ioctl::CONSOLE_SET_FG_PID, 0)
+                        .or_exit("sh: cannot unset console pid");
                 }
             }
 

@@ -5,7 +5,7 @@ use user::prelude::*;
 
 use user::process::{KillCause, kill};
 
-const USAGE: &str = "usage: kill [-cause] pid...";
+const USAGE: &str = "usage: kill [-<cause>] <pid>...";
 
 fn main(args: Args) {
     let mut pids = args.iter().peekable();
@@ -15,7 +15,7 @@ fn main(args: Args) {
             .parse::<u8>()
             .ok()
             .and_then(|number| KillCause::try_from(number).ok())
-            .unwrap_or_else(|| exit_with_msg("kill: invalid cause")),
+            .or_exit("kill: invalid cause"),
         None => KillCause::Terminate,
     };
 
@@ -23,14 +23,21 @@ fn main(args: Args) {
         exit_with_msg(USAGE)
     }
 
-    for pid in pids {
-        let pid = pid.parse::<usize>().unwrap_or_else(|_| {
-            exit_with_msg("kill: invalid pid");
-        });
+    let mut failed = false;
 
-        if kill(pid, cause).is_err() {
-            eprintln!("kill: failed to kill {}", pid);
+    for pid in pids {
+        let pid = pid
+            .parse::<usize>()
+            .or_exit(format_args!("kill: invalid pid {pid}"));
+
+        if let Err(e) = kill(pid, cause) {
+            eprintln!("kill: cannot kill {pid} ({e})");
+            failed = true;
         }
+    }
+
+    if failed {
+        exit(1);
     }
 }
 

@@ -29,48 +29,42 @@ fn main(_args: Args) {
     match mkdir("/etc") {
         Ok(_) | Err(SysError::AlreadyExists) => {
             if let Err(e) = dns::set_servers(&[]) {
-                eprintln!("init: clear resolv failed: {e}");
+                eprintln!("init: clear resolv failed ({e})");
             }
         }
-        _ => eprintln!("init: mkdir /etc failed"),
+        Err(e) => eprintln!("init: mkdir /etc failed ({e})"),
     }
 
     if !test_mode {
         match mkdir("/log") {
             Ok(_) | Err(SysError::AlreadyExists) => {
                 if let Err(e) = init_dhcpc() {
-                    eprintln!("init: dhcpc failed: {e}");
+                    eprintln!("init: dhcpc failed ({e})");
                 }
             }
-            _ => eprintln!("init: mkdir /log failed"),
+            Err(e) => eprintln!("init: mkdir /log failed ({e})"),
         }
     }
 
     loop {
-        let Ok(pid) = fork() else {
-            exit_with_msg("init: fork failed");
-        };
+        let pid = fork().or_exit("init: cannot fork");
 
         if pid == 0 {
             if !test_mode {
-                exec("/sh", &["sh"]);
-                exit_with_msg("init: exec sh failed");
+                let err = exec("/sh", &["sh"]);
+                exit_with_msg(format_args!("init: exec sh failed ({err})"));
             } else {
-                exec("/_testrunner", &["testrunner"]);
-                exit_with_msg("init: exec testrunner failed");
+                let err = exec("/_testrunner", &["testrunner"]);
+                exit_with_msg(format_args!("init: exec testrunner failed ({err})"));
             }
         }
 
         loop {
             // this call to wait() returns if the shell exits, or if a parentless process exits
-            let wret = wait();
-            if let Ok((wpid, _)) = wret {
-                if wpid == pid {
-                    // shell exited; restart it
-                    break;
-                }
-            } else {
-                exit_with_msg("init: wait error");
+            let (wpid, _) = wait().or_exit("init: wait failed");
+            if wpid == pid {
+                // shell exited; restart it
+                break;
             }
         }
     }
@@ -86,13 +80,13 @@ fn init_dhcpc() -> Result<(), SysError> {
         }
 
         if fork()? == 0 {
-            close(Fd::STDOUT).unwrap_or_else(|e| exit_with_msg(e));
+            close(Fd::STDOUT).expect("stdout to be open");
             // Takes the lowest free fd, which is the stdout just closed.
             File::create(&format!("/log/dhcpc.{}", interface.id))
-                .unwrap_or_else(|e| exit_with_msg(e))
+                .or_exit("init: failed to create dhcpc file")
                 .into_fd();
-            exec("/dhcpc", &["dhcpc", interface.name()]);
-            exit_with_msg("init: exec dhcpc failed");
+            let err = exec("/dhcpc", &["dhcpc", interface.name()]);
+            exit_with_msg(format_args!("init: exec dhcpc failed ({err})"));
         }
     }
 
