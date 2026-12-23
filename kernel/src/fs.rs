@@ -826,7 +826,10 @@ impl Directory {
         }
     }
 
-    fn from_bytes(bytes: &[u8; Self::SIZE]) -> Self {
+    /// Decodes an entry from its on-disk bytes.
+    pub fn from_bytes(bytes: &[u8; Self::SIZE]) -> Self {
+        // SAFETY: `bytes` is exactly `SIZE` long, and `Directory` is `repr(C)` with only integer
+        // fields and no padding, so any bytes are a valid value.
         unsafe { ptr::read_unaligned(bytes.as_ptr() as *const Self) }
     }
 

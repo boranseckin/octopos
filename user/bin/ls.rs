@@ -1,8 +1,6 @@
 #![no_std]
 #![no_main]
 
-use core::ptr;
-
 use user::prelude::*;
 
 use user::fs::{Directory, InodeType, MAXPATH};
@@ -29,11 +27,9 @@ fn ls(path: &str) {
 
     match stat.typ {
         InodeType::DIRECTORY => {
-            let mut buf = [0u8; size_of::<Directory>()];
+            let mut buf = [0u8; Directory::SIZE];
             while file.read(&mut buf) == Ok(buf.len()) {
-                // SAFETY: buf holds size_of::<Directory>() bytes, and any bytes form a valid
-                // Directory since Directory is repr(C) and only has integer fields.
-                let dir = unsafe { ptr::read_unaligned(buf.as_ptr().cast::<Directory>()) };
+                let dir = Directory::from_bytes(&buf);
 
                 if dir.inum == 0 {
                     continue; // empty slot
