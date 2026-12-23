@@ -3,7 +3,7 @@
 
 use user::prelude::*;
 
-use user::fs::{Directory, InodeType};
+use user::fs::{Directory, InodeType, Stat};
 
 fn type_char(t: InodeType) -> char {
     match t {
@@ -14,100 +14,74 @@ fn type_char(t: InodeType) -> char {
     }
 }
 
-fn ls(path: &str) -> bool {
-    let mut file = match File::open(path) {
-        Ok(f) => f,
-        Err(e) => {
-            eprintln!("ls: cannot open {path} ({e})");
-            return false;
+fn print_entry(name: &str, stat: &Stat) {
+    println!(
+        "{} {:>4} {:>8} {name}",
+        type_char(stat.typ),
+        stat.ino,
+        stat.size,
+    );
+}
+
+/// Lists `path`. Returns whether every directory entry could be read.
+fn ls(path: &str) -> Result<bool, SysError> {
+    let mut file = File::open(path)?;
+    let stat = file.stat()?;
+
+    if stat.typ != InodeType::DIRECTORY {
+        print_entry(path, &stat);
+        return Ok(true);
+    }
+
+    let mut complete = true;
+    let mut buf = [0u8; Directory::SIZE];
+
+    // a directory holds only whole entries, so a short read means the end.
+    while file.read(&mut buf)? == buf.len() {
+        let dir = Directory::from_bytes(&buf);
+
+        if dir.inum == 0 {
+            // empty slot
+            continue;
         }
-    };
 
-    let stat = match file.stat() {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("ls: cannot stat {path} ({e})");
-            return false;
-        }
-    };
+        let name_len = dir
+            .name
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(dir.name.len());
+        let file_name = str::from_utf8(&dir.name[..name_len]).unwrap_or("?");
 
-    match stat.typ {
-        InodeType::DIRECTORY => {
-            let mut buf = [0u8; Directory::SIZE];
-            loop {
-                match file.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(len) if len != buf.len() => {
-                        eprintln!("ls: cannot read directory {path} (length mismatch {len})");
-                        return false;
-                    }
-                    Ok(_) => {}
-                    Err(e) => {
-                        eprintln!("ls: cannot read directory entry {path} ({e})");
-                        return false;
-                    }
-                }
+        let separator = if path.ends_with('/') { "" } else { "/" };
+        let file_path = format!("{path}{separator}{file_name}");
 
-                let dir = Directory::from_bytes(&buf);
-
-                if dir.inum == 0 {
-                    continue; // empty slot
-                }
-
-                let name_len = dir
-                    .name
-                    .iter()
-                    .position(|&c| c == 0)
-                    .unwrap_or(dir.name.len());
-                let file_name = str::from_utf8(&dir.name[..name_len]).unwrap_or("?");
-
-                let separator = if path.ends_with('/') { "" } else { "/" };
-                let file_path = format!("{path}{separator}{file_name}");
-
-                let Ok(file_stat) = File::open(&file_path).and_then(|entry| entry.stat()) else {
-                    eprintln!("ls: cannot open or stat {}", file_name);
-                    continue;
-                };
-
-                println!(
-                    "{} {:>4} {:>8} {}",
-                    type_char(file_stat.typ),
-                    file_stat.ino,
-                    file_stat.size,
-                    file_name,
-                );
+        match File::open(&file_path).and_then(|entry| entry.stat()) {
+            Ok(stat) => print_entry(file_name, &stat),
+            Err(e) => {
+                eprintln!("ls: cannot open or stat {file_path} ({e})");
+                complete = false;
             }
-        }
-
-        InodeType::FILE | InodeType::DEVICE => {
-            println!(
-                "{} {:>4} {:>8} {}",
-                type_char(stat.typ),
-                stat.ino,
-                stat.size,
-                path
-            );
-        }
-
-        InodeType::FREE => {}
-
-        _ => {
-            eprintln!("ls: unknown inode type");
-            return false;
         }
     }
 
-    true
+    Ok(complete)
 }
 
 fn main(args: Args) {
-    let result = if args.is_empty() {
-        ls(".")
-    } else {
-        args.iter().map(ls).fold(true, |acc, r| acc & r)
+    let list = |path| {
+        ls(path).unwrap_or_else(|e| {
+            eprintln!("ls: cannot list {path} ({e})");
+            false
+        })
     };
 
-    if !result {
+    let success = if args.is_empty() {
+        list(".")
+    } else {
+        args.iter().map(list).fold(true, |all, ok| all & ok)
+    };
+
+    if !success {
         exit(1);
     }
 }
