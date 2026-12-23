@@ -102,6 +102,44 @@ pub fn exit_with_msg(msg: impl Display) -> ! {
     exit(1);
 }
 
+/// Unwraps a value, or exits with error code for a failure a correct program can expect.
+/// Unwrap directly using `expect()` where failure means a bug.
+pub trait OrExit<T>: Sized {
+    /// Returns the value, or prints `msg` to `Stderr`, followed by the error if there is one,
+    /// and exits with code 1.
+    fn or_exit(self, msg: impl Display) -> T {
+        self.or_exit_with_code(msg, 1)
+    }
+
+    /// Returns the value, or prints `msg` to `Stderr`, followed by the error if there is one,
+    /// and exits with `code`.
+    fn or_exit_with_code(self, msg: impl Display, code: u8) -> T;
+}
+
+impl<T, E: Display> OrExit<T> for Result<T, E> {
+    fn or_exit_with_code(self, msg: impl Display, code: u8) -> T {
+        match self {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("{msg} ({error})");
+                exit(code);
+            }
+        }
+    }
+}
+
+impl<T> OrExit<T> for Option<T> {
+    fn or_exit_with_code(self, msg: impl Display, code: u8) -> T {
+        match self {
+            Some(value) => value,
+            None => {
+                eprintln!("{msg}");
+                exit(code);
+            }
+        }
+    }
+}
+
 /// Waits for a child to exit and returns its pid and exit status.
 ///
 /// Corresponds to [`Syscall::Wait`](kernel::abi::Syscall::Wait).

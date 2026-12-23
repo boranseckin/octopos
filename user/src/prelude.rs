@@ -12,7 +12,7 @@ pub use alloc::{
 pub use crate::env::Args;
 pub use crate::fs::File;
 pub use crate::io::{Fd, Read, Write};
-pub use crate::process::{exit, exit_with_msg};
+pub use crate::process::{OrExit, exit, exit_with_msg};
 pub use crate::{eprint, eprintln, print, println};
 
 pub use kernel::abi::{Ipv4Addr, OpenFlag, SockAddr, SysError};
