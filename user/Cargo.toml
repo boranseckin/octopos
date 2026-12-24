@@ -79,6 +79,13 @@ doctest = false
 bench = false
 
 [[bin]]
+name = "tail"
+path = "bin/tail.rs"
+test = false
+doctest = false
+bench = false
+
+[[bin]]
 name = "kill"
 path = "bin/kill.rs"
 test = false
