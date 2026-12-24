@@ -2,8 +2,8 @@
 name = "user"
 edition = "2024"
 authors = ["Boran Seckin <boran@boranseckin.com>"]
-description = "user space programs for octopos"
-repository = "https://github.com/boranseckin/octopos"
+description = "user space for octopos"
+repository = "https://git.boranseckin.com/boranseckin/octopos"
 license = "MIT"
 keywords = ["riscv", "xv6"]
 version.workspace = true
