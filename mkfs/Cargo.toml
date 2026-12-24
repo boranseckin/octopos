@@ -15,4 +15,4 @@ doctest = false
 bench = false
 
 [dependencies]
-bytemuck = { version = "1.25", features = ["derive"] }
+bytemuck = { version = "1.25", features = ["derive", "min_const_generics"] }

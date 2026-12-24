@@ -17,7 +17,7 @@ const LOGBLOCKS: u32 = MAXOPBLOCKS * 3;
 const FSSIZE: u32 = 2000;
 
 /// File system magic number
-const FSMAGIC: u32 = 0x10203040;
+const FSMAGIC: u32 = 0x10203041;
 /// Root inode number
 pub const ROOTINO: u32 = 1;
 /// Block size
@@ -29,7 +29,7 @@ const NINDIRECT: u32 = BSIZE / (size_of::<u32>() as u32);
 /// Max file size (blocks)
 const MAXFILE: u32 = NDIRECT + NINDIRECT;
 /// Directory entry name size
-const DIRSIZE: usize = 14;
+const DIRSIZE: usize = 62;
 
 /// Inodes per block
 const IPB: u32 = BSIZE / (size_of::<DiskInode>() as u32);
@@ -174,7 +174,7 @@ fn main() {
 
     for path in &args[2..] {
         let name = Path::new(path).file_name().expect("invalid file name");
-        assert!(name.len() < DIRSIZE);
+        assert!(name.len() <= DIRSIZE);
 
         println!("adding file {path} as {name:?}");
 
@@ -200,7 +200,7 @@ fn main() {
 
     // fix size of root inode dir
     let mut din = read_inode(&file, rootino);
-    din.size = ((din.size / BSIZE) + 1) * BSIZE;
+    din.size = din.size.div_ceil(BSIZE) * BSIZE;
     write_inode(&file, rootino, &din);
 
     allocate_block(&file, free_block, sb.bmapstart);

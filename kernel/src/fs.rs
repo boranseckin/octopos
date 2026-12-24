@@ -13,7 +13,7 @@ use crate::sync::OnceLock;
 use crate::vm::VA;
 
 /// File system magic number
-pub const FSMAGIC: u32 = 0x10203040;
+pub const FSMAGIC: u32 = 0x10203041;
 
 /// Root inode number
 pub const ROOTINO: u32 = 1;
@@ -31,7 +31,8 @@ pub const IPB: u32 = (BSIZE / size_of::<DiskInode>()) as u32;
 /// Bitmap bits per block
 pub const BPB: u32 = BSIZE as u32 * 8;
 /// Directory entry name size
-pub const DIRSIZE: usize = 14;
+/// Makes up 64 bytes with the 2-byte `inum` in `Directory`.
+pub const DIRSIZE: usize = 62;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FsError {
@@ -810,11 +811,13 @@ impl Inode {
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Directory {
     pub inum: u16,
     pub name: [u8; DIRSIZE],
 }
+
+const _: () = assert!(BSIZE.is_multiple_of(Directory::SIZE));
 
 impl Directory {
     pub const SIZE: usize = size_of::<Self>();
