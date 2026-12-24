@@ -282,6 +282,16 @@ pub enum Syscall {
     /// Returns the new offset. Only regular files and directories can seek; others fail with
     /// `InvalidSeek`. The offset cannot move past the end of the file (`InvalidArgument`).
     Seek = 32,
+
+    /// Renames a file or directory, replacing any existing target.
+    ///
+    /// - `a0`: `*const u8`, the existing path.
+    /// - `a1`: `*const u8`, the new path, on the same device.
+    ///
+    /// Returns 0. A directory can only replace an empty directory (`NotDirectory`, `NotEmpty`),
+    /// and a file cannot replace a directory (`IsDirectory`). If both paths name the same inode,
+    /// nothing changes. `.` and `..` cannot be renamed or replaced (`InvalidArgument`).
+    Rename = 33,
 }
 
 impl TryFrom<usize> for Syscall {
@@ -321,6 +331,7 @@ impl TryFrom<usize> for Syscall {
             30 => Ok(Syscall::Reboot),
             31 => Ok(Syscall::Proc),
             32 => Ok(Syscall::Seek),
+            33 => Ok(Syscall::Rename),
             _ => Err(SysError::NotImplemented),
         }
     }
@@ -369,6 +380,7 @@ pub unsafe fn syscall(trapframe: &mut TrapFrame) {
             Syscall::Reboot => sys_reboot(&args),
             Syscall::Proc => sys_proc(&args),
             Syscall::Seek => sys_seek(&args),
+            Syscall::Rename => sys_rename(&args),
         },
         Err(e) => Err(Traced::from(e)),
     };

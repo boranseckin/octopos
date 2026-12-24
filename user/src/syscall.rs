@@ -262,6 +262,11 @@ pub mod raw {
         syscall2(Syscall::Link, old as usize, new as usize)
     }
 
+    /// Corresponds to [`Syscall::Rename`].
+    pub fn rename(old: *const u8, new: *const u8) -> isize {
+        syscall2(Syscall::Rename, old as usize, new as usize)
+    }
+
     /// Corresponds to [`Syscall::Mkdir`].
     pub fn mkdir(path: *const u8) -> isize {
         syscall1(Syscall::Mkdir, path as usize)

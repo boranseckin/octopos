@@ -3,7 +3,7 @@
 
 use user::prelude::*;
 
-use user::fs::{InodeType, link, mkdir, unlink};
+use user::fs::{DIRSIZE, InodeType, Stat, chdir, link, mkdir, rename, unlink};
 use user::io::{Whence, pipe, seek};
 use user::syscall::raw::{self, check};
 
@@ -530,6 +530,220 @@ fn test_seek_invalid_args() {
     );
 }
 
+/// A name of exactly DIRSIZE bytes works; one byte more is rejected by every path operation, also
+/// in the middle of a path.
+fn test_name_length() {
+    let longest = format!("/{}", "n".repeat(DIRSIZE));
+    let too_long = format!("/{}", "n".repeat(DIRSIZE + 1));
+    let error = Some(SysError::NameTooLong);
+
+    drop(create_with(&longest, b"long"));
+    assert_content(&longest, b"long");
+
+    assert_eq!(File::create(&too_long).err(), error, "create");
+    assert_eq!(File::open(&too_long).err(), error, "open");
+    assert_eq!(mkdir(&too_long).err(), error, "mkdir");
+    assert_eq!(link(&longest, &too_long).err(), error, "link");
+    assert_eq!(rename(&longest, &too_long).err(), error, "rename to");
+    assert_eq!(rename(&too_long, "/fs_name").err(), error, "rename from");
+    assert_eq!(unlink(&too_long).err(), error, "unlink");
+    assert_eq!(
+        File::open(&format!("{too_long}/file")).err(),
+        error,
+        "middle component"
+    );
+
+    assert_eq!(stat(&longest).nlink, 1, "failed link must be undone");
+    unlink(&longest).expect("unlink");
+}
+
+/// Metadata of the file at `path`.
+fn stat(path: &str) -> Stat {
+    File::open(path)
+        .expect("open for stat")
+        .stat()
+        .expect("stat")
+}
+
+/// Asserts that the file at `path` holds exactly `content`.
+fn assert_content(path: &str, content: &[u8]) {
+    let mut buf = [0u8; 32];
+    let n = read_file(path, &mut buf);
+    assert_eq!(&buf[..n], content, "content of {path}");
+}
+
+/// Asserts that nothing exists at `path`.
+fn assert_missing(path: &str) {
+    assert_eq!(
+        File::open(path).err(),
+        Some(SysError::NoEntry),
+        "{path} must not exist"
+    );
+}
+
+/// Renaming to a free name keeps the inode, its content and its link count.
+fn test_rename() {
+    drop(create_with("/fs_ren_a", b"rename"));
+    let before = stat("/fs_ren_a");
+
+    rename("/fs_ren_a", "/fs_ren_b").expect("rename");
+
+    assert_missing("/fs_ren_a");
+    assert_content("/fs_ren_b", b"rename");
+    let after = stat("/fs_ren_b");
+    assert_eq!(after.ino, before.ino, "same inode");
+    assert_eq!(after.nlink, 1, "nlink");
+
+    assert_eq!(
+        rename("/fs_ren_a", "/fs_ren_b").err(),
+        Some(SysError::NoEntry),
+        "missing source"
+    );
+    assert_content("/fs_ren_b", b"rename");
+    unlink("/fs_ren_b").expect("unlink");
+}
+
+/// The two paths may reach the same directory in different ways.
+fn test_rename_paths() {
+    mkdir("/fs_ren_p").expect("mkdir");
+    chdir("/fs_ren_p").expect("chdir");
+    drop(create_with("a", b"paths"));
+
+    rename("a", "b").expect("relative to relative");
+    assert_content("/fs_ren_p/b", b"paths");
+    rename("b", "/fs_ren_p/c").expect("relative to absolute");
+    assert_content("/fs_ren_p/c", b"paths");
+    rename("/fs_ren_p/c", "../fs_ren_p/d").expect("absolute to relative");
+    assert_content("/fs_ren_p/d", b"paths");
+
+    unlink("d").expect("unlink");
+    chdir("/").expect("chdir back");
+    // fails with NotEmpty if a rename left an entry behind.
+    unlink("/fs_ren_p").expect("unlink dir");
+}
+
+/// Renaming over a file replaces it. The old file stays readable while it is open.
+fn test_rename_replace() {
+    drop(create_with("/fs_ren_a", b"new"));
+    drop(create_with("/fs_ren_b", b"old content"));
+    let source = stat("/fs_ren_a");
+    let mut replaced = File::open("/fs_ren_b").expect("open target");
+
+    rename("/fs_ren_a", "/fs_ren_b").expect("rename");
+
+    assert_missing("/fs_ren_a");
+    assert_content("/fs_ren_b", b"new");
+    assert_eq!(stat("/fs_ren_b").ino, source.ino, "source inode");
+    assert_eq!(stat("/fs_ren_b").nlink, 1, "source nlink");
+
+    let mut buf = [0u8; 32];
+    let n = replaced.read(&mut buf).expect("read replaced");
+    assert_eq!(&buf[..n], b"old content", "replaced file is still readable");
+    assert_eq!(replaced.stat().expect("stat").nlink, 0, "replaced nlink");
+
+    unlink("/fs_ren_b").expect("unlink");
+}
+
+/// Replacing one name of a hard linked file leaves its other name intact.
+fn test_rename_replace_linked() {
+    drop(create_with("/fs_ren_a", b"new"));
+    drop(create_with("/fs_ren_b", b"old"));
+    link("/fs_ren_b", "/fs_ren_c").expect("link");
+
+    rename("/fs_ren_a", "/fs_ren_b").expect("rename");
+
+    assert_content("/fs_ren_b", b"new");
+    assert_content("/fs_ren_c", b"old");
+    assert_eq!(stat("/fs_ren_c").nlink, 1, "nlink of the other name");
+
+    unlink("/fs_ren_b").expect("unlink b");
+    unlink("/fs_ren_c").expect("unlink c");
+}
+
+/// If both paths name the same inode, rename succeeds and changes nothing.
+fn test_rename_same_inode() {
+    drop(create_with("/fs_ren_a", b"same"));
+
+    rename("/fs_ren_a", "/fs_ren_a").expect("same path");
+    assert_content("/fs_ren_a", b"same");
+
+    link("/fs_ren_a", "/fs_ren_b").expect("link");
+    rename("/fs_ren_a", "/fs_ren_b").expect("hard links");
+    assert_content("/fs_ren_a", b"same");
+    assert_content("/fs_ren_b", b"same");
+    assert_eq!(stat("/fs_ren_a").nlink, 2, "nlink");
+
+    unlink("/fs_ren_a").expect("unlink a");
+    unlink("/fs_ren_b").expect("unlink b");
+}
+
+/// A directory keeps its content when renamed, and can replace an empty directory, whose `..` then
+/// no longer links to the parent.
+fn test_rename_directory() {
+    let parent_nlink = stat("/").nlink;
+    mkdir("/fs_ren_a").expect("mkdir a");
+    drop(create_with("/fs_ren_a/file", b"inside"));
+
+    rename("/fs_ren_a", "/fs_ren_b").expect("rename to a free name");
+    assert_missing("/fs_ren_a");
+    assert_content("/fs_ren_b/file", b"inside");
+    assert_eq!(stat("/").nlink, parent_nlink + 1, "parent nlink, renamed");
+
+    mkdir("/fs_ren_c").expect("mkdir c");
+    rename("/fs_ren_b", "/fs_ren_c").expect("replace an empty directory");
+    assert_missing("/fs_ren_b");
+    assert_content("/fs_ren_c/file", b"inside");
+    assert_eq!(stat("/").nlink, parent_nlink + 1, "parent nlink, replaced");
+
+    unlink("/fs_ren_c/file").expect("unlink file");
+    unlink("/fs_ren_c").expect("unlink dir");
+    assert_eq!(stat("/").nlink, parent_nlink, "parent nlink, removed");
+}
+
+/// Mismatched types, non-empty targets and dot names are rejected without changing anything.
+fn test_rename_errors() {
+    drop(create_with("/fs_ren_f", b"file"));
+    mkdir("/fs_ren_d").expect("mkdir d");
+    mkdir("/fs_ren_e").expect("mkdir e");
+    drop(create_with("/fs_ren_e/file", b"inside"));
+
+    for (old, new, error) in [
+        ("/fs_ren_f", "/fs_ren_d", SysError::IsDirectory),
+        ("/fs_ren_f", "/fs_ren_e", SysError::IsDirectory),
+        ("/fs_ren_d", "/fs_ren_f", SysError::NotDirectory),
+        ("/fs_ren_d", "/fs_ren_e", SysError::NotEmpty),
+        ("/fs_ren_d/.", "/fs_ren_d/x", SysError::InvalidArgument),
+        ("/fs_ren_d/..", "/fs_ren_d/x", SysError::InvalidArgument),
+        ("/fs_ren_e/file", "/fs_ren_e/.", SysError::InvalidArgument),
+        ("/fs_ren_e/file", "/fs_ren_e/..", SysError::InvalidArgument),
+    ] {
+        assert_eq!(rename(old, new).err(), Some(error), "{old} to {new}");
+    }
+
+    assert_content("/fs_ren_f", b"file");
+    assert_content("/fs_ren_e/file", b"inside");
+    assert_eq!(stat("/fs_ren_f").nlink, 1, "file nlink");
+    assert_eq!(stat("/fs_ren_d").nlink, 1, "directory nlink");
+
+    unlink("/fs_ren_e/file").expect("unlink file");
+    unlink("/fs_ren_e").expect("unlink e");
+    unlink("/fs_ren_d").expect("unlink d");
+    unlink("/fs_ren_f").expect("unlink f");
+}
+
+/// Every replaced inode must be released. The inode table has 50 slots, so a leaked reference per
+/// rename would exhaust it.
+fn test_rename_releases_inodes() {
+    drop(create_with("/fs_ren_b", b"first"));
+
+    for _ in 0..60 {
+        drop(create_with("/fs_ren_a", b"next"));
+        rename("/fs_ren_a", "/fs_ren_b").expect("rename");
+    }
+
+    unlink("/fs_ren_b").expect("unlink");
+}
+
 fn main(_args: Args) {
     test_create_write_read();
     test_open_nonexistent();
@@ -553,6 +767,15 @@ fn main(_args: Args) {
     test_seek_dup();
     test_seek_unseekable();
     test_seek_invalid_args();
+    test_name_length();
+    test_rename();
+    test_rename_paths();
+    test_rename_replace();
+    test_rename_replace_linked();
+    test_rename_same_inode();
+    test_rename_directory();
+    test_rename_errors();
+    test_rename_releases_inodes();
 }
 
 user::entry!(main);

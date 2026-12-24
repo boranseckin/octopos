@@ -145,6 +145,15 @@ pub fn link(old: &str, new: &str) -> Result<(), SysError> {
     check_unit(raw::link(cold.as_ptr(), cnew.as_ptr()))
 }
 
+/// Renames `old` file to `new`.
+///
+/// Corresponds to [`Syscall::Rename`](kernel::abi::Syscall::Rename).
+pub fn rename(old: &str, new: &str) -> Result<(), SysError> {
+    let cold = validate_path(old)?;
+    let cnew = validate_path(new)?;
+    check_unit(raw::rename(cold.as_ptr(), cnew.as_ptr()))
+}
+
 /// Removes the directory entry at `path`.
 ///
 /// Corresponds to [`Syscall::Unlink`](kernel::abi::Syscall::Unlink).
