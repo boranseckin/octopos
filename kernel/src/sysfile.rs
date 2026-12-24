@@ -176,15 +176,10 @@ pub fn sys_unlink(args: &SyscallArgs) -> Result<usize> {
     }
 
     // replace the directory entry with an empty one
-    let dir = Directory::new_empty();
-    match parent.write(&mut parent_inner, offset, dir.as_bytes(), false) {
-        Ok(write) => {
-            assert_eq!(write, Directory::SIZE as u32, "unlink write");
-        }
-        Err(e) => {
-            parent.unlock_put(parent_inner);
-            err!(e)
-        }
+    if let Err(e) = Directory::new_empty().write_at(&parent, &mut parent_inner, offset) {
+        inode.unlock_put(inode_inner);
+        parent.unlock_put(parent_inner);
+        err!(e);
     }
 
     // if it is a directory, decrement parent's link count

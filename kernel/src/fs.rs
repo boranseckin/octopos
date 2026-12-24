@@ -831,6 +831,17 @@ impl Directory {
         }
     }
 
+    /// Creates an entry that names inode `inum`.
+    /// `name` must fit in `DIRSIZE`, which is checked by caller (`lookup`).
+    pub fn new(name: &str, inum: u16) -> Self {
+        debug_assert!(name.len() <= DIRSIZE, "name checked by lookup");
+
+        let mut entry = Self::new_empty();
+        entry.inum = inum;
+        entry.name[..name.len()].copy_from_slice(name.as_bytes());
+        entry
+    }
+
     /// Decodes an entry from its on-disk bytes.
     pub fn from_bytes(bytes: &[u8; Self::SIZE]) -> Self {
         // SAFETY: `bytes` is exactly `SIZE` long, and `Directory` is `repr(C)` with only integer
@@ -858,13 +869,6 @@ impl Directory {
         &self.name[..end] == name.as_bytes()
     }
 
-    fn set_name(&mut self, name: &str) {
-        self.name.fill(0);
-        let bytes = name.as_bytes();
-        debug_assert!(name.len() <= DIRSIZE, "name checked by lookup");
-        self.name[..name.len()].copy_from_slice(&bytes[..name.len()]);
-    }
-
     /// Checks whether the directory is empty (only contains `.` and `..`).
     pub fn is_empty(inode: &Inode, inner: &mut SleepLockGuard<'_, InodeInner>) -> bool {
         for offset in ((2 * Self::SIZE as u32)..inner.size).step_by(Self::SIZE) {
@@ -875,6 +879,19 @@ impl Directory {
         }
 
         true
+    }
+
+    /// Writes this entry into directory `inode` at byte `offset`.
+    /// Overwriting an existing entry needs no new block, but appending one may, and can fail.
+    pub fn write_at(
+        &self,
+        inode: &Inode,
+        inner: &mut SleepLockGuard<'_, InodeInner>,
+        offset: u32,
+    ) -> Result<()> {
+        let write = inode.write(inner, offset, self.as_bytes(), false)?;
+        debug_assert_eq!(write as usize, Self::SIZE);
+        Ok(())
     }
 
     /// Looks up for a directory entry in a directory.
@@ -918,29 +935,21 @@ impl Directory {
             err!(FsError::Exists);
         }
 
-        // look for an empty directory
-        let mut dir = Self::new_empty();
-        let mut offset = 0;
+        let offset = (0..inner.size)
+            .step_by(Self::SIZE)
+            // find first Some entry (either empty slot or error while reading)
+            .find_map(|offset| match Self::from_inode(inode, inner, offset) {
+                // check for empty slot (inode == 0)
+                Ok(entry) if entry.inum == 0 => Some(Ok(offset)),
+                Ok(_) => None,
+                Err(e) => Some(Err(e)),
+            })
+            // expose Result inside the Option and return the error
+            .transpose()?
+            // if still None, use inner.size to append to the end of the directory
+            .unwrap_or(inner.size);
 
-        while offset < inner.size {
-            dir = Self::from_inode(inode, inner, offset)?;
-
-            // if we find an empty slot break and use it.
-            // otherwise, the dir will be appended to the end
-            if dir.inum == 0 {
-                break;
-            } else {
-                offset += Self::SIZE as u32;
-            }
-        }
-
-        dir.set_name(name);
-        dir.inum = inum;
-
-        let write = inode.write(inner, offset, dir.as_bytes(), false)?;
-        debug_assert_eq!(write as usize, Self::SIZE);
-
-        Ok(())
+        Self::new(name, inum).write_at(inode, inner, offset)
     }
 }
 
