@@ -577,6 +577,7 @@ impl From<FsError> for SysError {
             FsError::Resolve => SysError::NoEntry,
             FsError::Copy => SysError::BadAddress,
             FsError::Exists => SysError::AlreadyExists,
+            FsError::NameTooLong => SysError::NameTooLong,
         }
     }
 }

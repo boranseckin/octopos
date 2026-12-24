@@ -46,6 +46,7 @@ pub enum FsError {
     Resolve,
     Copy,
     Exists,
+    NameTooLong,
 }
 
 pub type Result<T> = core::result::Result<T, Traced<FsError>>;
@@ -63,6 +64,7 @@ impl Display for FsError {
             FsError::Resolve => write!(f, "resolve error"),
             FsError::Copy => write!(f, "copy error"),
             FsError::Exists => write!(f, "already exists"),
+            FsError::NameTooLong => write!(f, "name too long"),
         }
     }
 }
@@ -859,8 +861,8 @@ impl Directory {
     fn set_name(&mut self, name: &str) {
         self.name.fill(0);
         let bytes = name.as_bytes();
-        let len = bytes.len().min(DIRSIZE);
-        self.name[..len].copy_from_slice(&bytes[..len]);
+        debug_assert!(name.len() <= DIRSIZE, "name checked by lookup");
+        self.name[..name.len()].copy_from_slice(&bytes[..name.len()]);
     }
 
     /// Checks whether the directory is empty (only contains `.` and `..`).
@@ -883,6 +885,8 @@ impl Directory {
         name: &str,
     ) -> Result<Option<(u32, Inode)>> {
         assert_eq!(inner.typ, InodeType::DIRECTORY, "dirlookup not DIR");
+
+        ensure!(name.len() <= DIRSIZE, FsError::NameTooLong);
 
         for offset in (0..inner.size).step_by(Self::SIZE) {
             let dir = Self::from_inode(inode, inner, offset)?;
