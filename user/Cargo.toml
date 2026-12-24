@@ -65,6 +65,13 @@ doctest = false
 bench = false
 
 [[bin]]
+name = "cp"
+path = "bin/cp.rs"
+test = false
+doctest = false
+bench = false
+
+[[bin]]
 name = "ln"
 path = "bin/ln.rs"
 test = false
