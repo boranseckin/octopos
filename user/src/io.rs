@@ -1,3 +1,7 @@
+use alloc::boxed::Box;
+use alloc::vec;
+use alloc::vec::Vec;
+
 use kernel::abi::SysError;
 
 use crate::fs::File;
@@ -146,6 +150,66 @@ impl Write for Stderr {
 impl core::fmt::Write for Stderr {
     fn write_str(&mut self, s: &str) -> core::fmt::Result {
         self.write_all(s.as_bytes()).map_err(|_| core::fmt::Error)
+    }
+}
+
+/// Buffers reads from `R`, analogous to `std::io::BufReader`.
+///
+/// It reads ahead, so dropping it loses any bytes that were buffered but not yet returned.
+#[derive(Debug)]
+pub struct BufReader<R> {
+    inner: R,
+    buffer: Box<[u8]>,
+    /// start of the unread bytes in `buffer`
+    start: usize,
+    /// end of the unread bytes in `buffer`
+    end: usize,
+}
+
+impl<R: Read> BufReader<R> {
+    const CAPACITY: usize = 4096;
+
+    pub fn new(inner: R) -> Self {
+        Self {
+            inner,
+            // use heap allocation since capacity is big
+            buffer: vec![0u8; Self::CAPACITY].into_boxed_slice(),
+            start: 0,
+            end: 0,
+        }
+    }
+
+    /// Appends bytes to `buf` up to and including `delimiter`, or up to the end of the input.
+    /// Returns the number of bytes appended, which is 0 only at the end of the input.
+    pub fn read_until(&mut self, delimiter: u8, buf: &mut Vec<u8>) -> Result<usize, SysError> {
+        let mut total = 0;
+        let mut byte = [0u8];
+
+        while self.read(&mut byte)? > 0 {
+            buf.push(byte[0]);
+            total += 1;
+
+            if byte[0] == delimiter {
+                break;
+            }
+        }
+
+        Ok(total)
+    }
+}
+
+impl<R: Read> Read for BufReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, SysError> {
+        if self.start == self.end {
+            let n = self.inner.read(&mut self.buffer)?;
+            self.start = 0;
+            self.end = n;
+        }
+
+        let count = (self.end - self.start).min(buf.len());
+        buf[..count].copy_from_slice(&self.buffer[self.start..self.start + count]);
+        self.start += count;
+        Ok(count)
     }
 }
 
