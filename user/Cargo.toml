@@ -86,6 +86,13 @@ doctest = false
 bench = false
 
 [[bin]]
+name = "head"
+path = "bin/head.rs"
+test = false
+doctest = false
+bench = false
+
+[[bin]]
 name = "kill"
 path = "bin/kill.rs"
 test = false
