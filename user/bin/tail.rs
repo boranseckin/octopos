@@ -6,46 +6,33 @@ use core::mem;
 use user::prelude::*;
 
 use user::alloc::collections::VecDeque;
-use user::io::{Stdin, Stdout};
+use user::io::{BufReader, Stdin, Stdout};
 
 const USAGE: &str = "usage: tail [-n <count>] [<file>]";
 
 const DEFAULT_COUNT: usize = 5;
 
 /// Prints the last `count` lines of `src`.
-fn tail(src: &mut impl Read, count: usize) {
+fn tail(src: impl Read, count: usize) {
     if count == 0 {
         return;
     }
 
     let mut lines: VecDeque<Vec<u8>> = VecDeque::new();
-    let mut current: Vec<u8> = vec![];
+    let mut reader = BufReader::new(src);
+    let mut current = vec![];
 
-    let mut chunk = [0u8; 512];
-
-    // keeps only the newest `count` lines.
-    let mut push = |line: Vec<u8>| {
+    while reader
+        .read_until(b'\n', &mut current)
+        .or_exit("tail: cannot read")
+        > 0
+    {
+        // keeps only the newest `count` lines.
         if lines.len() == count {
             lines.pop_front();
         }
-        lines.push_back(line);
-    };
 
-    loop {
-        let n = src.read(&mut chunk).or_exit("tail: cannot read");
-        if n == 0 {
-            if !current.is_empty() {
-                push(current)
-            }
-            break;
-        }
-
-        for piece in chunk[..n].split_inclusive(|b| *b == b'\n') {
-            current.extend(piece);
-            if piece.ends_with(b"\n") {
-                push(mem::take(&mut current))
-            }
-        }
+        lines.push_back(mem::take(&mut current));
     }
 
     for line in lines {
@@ -76,10 +63,10 @@ fn main(args: Args) {
 
     match path {
         Some(path) => {
-            let mut file = File::open(path).or_exit(format_args!("tail: cannot open {path}"));
-            tail(&mut file, count);
+            let file = File::open(path).or_exit(format_args!("tail: cannot open {path}"));
+            tail(file, count);
         }
-        None => tail(&mut Stdin, count),
+        None => tail(Stdin, count),
     }
 }
 
