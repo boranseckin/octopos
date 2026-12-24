@@ -5,10 +5,10 @@ xv6 for RISC-V in Rust
 ## Current State
 
 The kernel boots, initializes all subsystems, and runs a full userspace environment including a
-shell with pipes, redirections, background jobs, and an interactive line editor with history.
-Memory management includes lazy page allocation and copy-on-write fork. An e1000 driver and a
-small IPv4 stack (ARP, ICMP, UDP, routing) let it get an address over DHCP, resolve names over DNS,
-and ping hosts.
+shell with pipes, redirections, background jobs, and an interactive line editor with persistent
+history. Memory management includes lazy page allocation and copy-on-write fork. An e1000 driver and
+a small IPv4 stack (ARP, ICMP, UDP, routing) let it get an address over DHCP, resolve names over
+DNS, and ping hosts.
 
 Run the test suite with `./test.sh`. It boots a separate image that runs every program in
 `user/testbin/` and powers off.
@@ -65,11 +65,14 @@ cargo run            # QEMU starts frozen, waiting for GDB
 riscv64-elf-gdb      # .gdbinit connects to port 1234 and loads symbols automatically
 ```
 
-## Development Plan
+## Development Stages
 
 A kernel's subsystems have deep interdependencies, making it non-trivial to find an order in which
 they can be built incrementally. This is the sequence I followed, though stubs and `todo!()`s were
 often needed to break circular dependencies.
+
+The stages end with networking, the last major subsystem. Later work improves on this base in no
+particular order, so it is not listed as stages. See [CHANGELOG.md](CHANGELOG.md) instead.
 
 ### Stage 1: Boot & Hardware
 
