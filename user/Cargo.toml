@@ -58,6 +58,13 @@ doctest = false
 bench = false
 
 [[bin]]
+name = "mv"
+path = "bin/mv.rs"
+test = false
+doctest = false
+bench = false
+
+[[bin]]
 name = "mkdir"
 path = "bin/mkdir.rs"
 test = false
