@@ -951,6 +951,62 @@ impl Directory {
 
         Self::new(name, inum).write_at(inode, inner, offset)
     }
+
+    /// Climbs from directory `start` towards the root, looking for `ancestor`.
+    /// Returns the inode number of the child of `ancestor` that the climb came through, or `None`
+    /// if `ancestor` is not above `start`.
+    ///
+    /// The caller must hold the rename lock, so that no directory moves during the climb, and must
+    /// not hold any inode lock.
+    pub fn find_branch(ancestor: &Inode, start: &Inode) -> Result<Option<u32>> {
+        let mut current = start.dup();
+
+        loop {
+            let mut inner = current.lock();
+
+            // current dir was removed, error out
+            if inner.nlink == 0 {
+                current.unlock_put(inner);
+                err!(FsError::Resolve)
+            }
+
+            // we found root without a match, return none
+            if current.inum == ROOTINO {
+                current.unlock_put(inner);
+                return Ok(None);
+            }
+
+            // get the parent of current
+            let (_, parent) = match Directory::lookup(&current, &mut inner, "..") {
+                Ok(Some(p)) => p,
+
+                Ok(None) => {
+                    current.unlock_put(inner);
+                    err!(FsError::Resolve);
+                }
+
+                Err(e) => {
+                    current.unlock_put(inner);
+                    err!(e);
+                }
+            };
+
+            let inum = current.inum;
+            current.unlock_put(inner);
+
+            // if parent of current is the ancestor we are looking for, return current
+            // e.g. find_branch(/a, /a/b/c)
+            // current = b, parent = a, parent is the ancestor, b is the child of the ancestor
+            if parent == *ancestor {
+                parent.put();
+
+                return Ok(Some(inum));
+            }
+
+            // keep moving up the tree
+            current = parent;
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

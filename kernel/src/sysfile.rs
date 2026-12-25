@@ -7,13 +7,13 @@ use alloc::vec::Vec;
 use crate::abi::OpenFlag;
 use crate::exec::exec;
 use crate::file::{FILE_TABLE, File, FileType, Whence};
-use crate::fs::{Directory, Inode, InodeInner, InodeType, Path};
+use crate::fs::{Directory, Inode, InodeType, Path};
 use crate::log::Operation;
 use crate::param::{MAXARG, MAXPATH, NDEV};
 use crate::pipe::Pipe;
 use crate::proc::current_proc_and_data_mut;
 use crate::riscv::PGSIZE;
-use crate::sleeplock::SleepLockGuard;
+use crate::sleeplock::SleepLock;
 use crate::syscall::{Result, SysError, SyscallArgs};
 use crate::vm::VA;
 
@@ -197,103 +197,9 @@ pub fn sys_unlink(args: &SyscallArgs) -> Result<usize> {
     Ok(0)
 }
 
-/// Renames `old_name` to `new_name` inside the locked directory `parent`.
-fn rename_entry(
-    parent: &Inode,
-    parent_inner: &mut SleepLockGuard<'_, InodeInner>,
-    old_name: &str,
-    new_name: &str,
-) -> Result<()> {
-    // directory is removed
-    ensure!(parent_inner.nlink != 0, SysError::NoEntry);
-
-    // cannot rename `.` or `..`
-    ensure!(
-        old_name != "." && old_name != ".." && new_name != "." && new_name != "..",
-        SysError::InvalidArgument
-    );
-
-    let Some((old_offset, source)) = Directory::lookup(parent, parent_inner, old_name)? else {
-        err!(SysError::NoEntry);
-    };
-
-    let target = match Directory::lookup(parent, parent_inner, new_name) {
-        Ok(t) => t,
-        Err(e) => {
-            source.put();
-            err!(e);
-        }
-    };
-
-    // work inside closure, so that error paths still `put` both inodes.
-    let result = (|| {
-        match &target {
-            // target exists and is the same inode as source, do nothing
-            Some((_, target)) if *target == source => return Ok(()),
-
-            // target exists but is a different inode, overwrite
-            Some((new_offset, target)) => {
-                // do not lock both source and target
-                let source_type = source.lock().typ;
-                let mut target_inner = target.lock();
-
-                // if source is dir, target must be a dir
-                ensure!(
-                    target_inner.typ == InodeType::DIRECTORY || source_type != InodeType::DIRECTORY,
-                    SysError::NotDirectory
-                );
-
-                // if target is dir, source must be a dir
-                ensure!(
-                    source_type == InodeType::DIRECTORY || target_inner.typ != InodeType::DIRECTORY,
-                    SysError::IsDirectory
-                );
-
-                // if target is dir, it must be empty
-                ensure!(
-                    target_inner.typ != InodeType::DIRECTORY
-                        || Directory::is_empty(target, &mut target_inner),
-                    SysError::NotEmpty
-                );
-
-                // copy source into its new offset
-                Directory::new(new_name, source.inum as u16).write_at(
-                    parent,
-                    parent_inner,
-                    *new_offset,
-                )?;
-
-                // target lost its old name in the parent
-                // source also lost one, but gained one, no change needed
-                target_inner.nlink -= 1;
-                target.update(&target_inner);
-
-                if target_inner.typ == InodeType::DIRECTORY {
-                    // removed directory's `..` no longer points to parent, remove one link.
-                    parent_inner.nlink -= 1;
-                    parent.update(parent_inner);
-                }
-            }
-
-            // target does not exist, just link it
-            // within the same parent, no need to update nlink
-            None => Directory::link(parent, parent_inner, new_name, source.inum as u16)?,
-        }
-
-        Directory::new_empty()
-            .write_at(parent, parent_inner, old_offset)
-            .expect("old entry already exists");
-
-        Ok(())
-    })();
-
-    if let Some((_, target)) = target {
-        target.put();
-    }
-    source.put();
-
-    result
-}
+/// Serializes renames, so that the tree above both parents holds still while their lock order is
+/// decided.
+static RENAME_LOCK: SleepLock<()> = SleepLock::new((), "rename");
 
 /// Implements [Syscall::Rename](crate::syscall::Syscall::Rename).
 pub fn sys_rename(args: &SyscallArgs) -> Result<usize> {
@@ -312,23 +218,144 @@ pub fn sys_rename(args: &SyscallArgs) -> Result<usize> {
         }
     };
 
-    // TODO: support different parents
-    if old_parent != new_parent {
-        old_parent.put();
-        new_parent.put();
-        err!(SysError::NotImplemented);
-    }
+    // set inside closure, put after on every path
+    let mut source = None;
+    let mut target = None;
 
-    // we established they are the same parents, use old_parent
-    let result = {
-        let mut old_parent_inner = old_parent.lock();
-        rename_entry(&old_parent, &mut old_parent_inner, old_name, new_name)
-    };
+    let result = (|| {
+        ensure!(old_parent.dev == new_parent.dev, SysError::CrossDeviceLink);
+        ensure!(
+            old_name != "." && old_name != ".." && new_name != "." && new_name != "..",
+            SysError::InvalidArgument
+        );
 
+        // 1. Figure out parent lock ordering
+        let _lock = RENAME_LOCK.lock();
+
+        // check if parents are related
+        let below_old = Directory::find_branch(&old_parent, &new_parent)?;
+        let below_new = Directory::find_branch(&new_parent, &old_parent)?;
+        // only one of them can be true (or neither), set the trap to that (or none).
+        let trap = below_old.or(below_new);
+
+        let (mut old_inner, mut new_inner);
+
+        if new_parent == old_parent {
+            // same parent, no ordering, but must lock it only once.
+            old_inner = old_parent.lock();
+            new_inner = None;
+        } else if below_new.is_some() {
+            // new is above old, lock new first
+            new_inner = Some(new_parent.lock());
+            old_inner = old_parent.lock();
+        } else {
+            // either old is above new, or they are unrelated, lock old first
+            old_inner = old_parent.lock();
+            new_inner = Some(new_parent.lock());
+        }
+
+        // 2. Check source for errors
+        // after locking, check again old parent is still alive
+        ensure!(old_inner.nlink != 0, SysError::NoEntry);
+
+        let Some((old_offset, inode)) = Directory::lookup(&old_parent, &mut old_inner, old_name)?
+        else {
+            err!(SysError::NoEntry);
+        };
+        let source = source.insert(inode);
+
+        // check if source is the trap (moving a dir into itself, e.g. mv /a /a/b/c)
+        ensure!(Some(source.inum) != trap, SysError::InvalidArgument);
+
+        // read the type now so source and target are never locked together
+        let source_is_dir = source.lock().typ == InodeType::DIRECTORY;
+
+        // 3. Create the new name
+        // the new parent's guard, or the only one if both parents are the same
+        let new_locked = new_inner.as_mut().unwrap_or(&mut old_inner);
+
+        // after locking, check again new parent is still alive
+        ensure!(new_locked.nlink != 0, SysError::NoEntry);
+
+        match Directory::lookup(&new_parent, new_locked, new_name)? {
+            // new name does not exist, create directly
+            None => Directory::link(&new_parent, new_locked, new_name, source.inum as u16)?,
+
+            // new name does exist, possibly overwrite
+            Some((new_offset, inode)) => {
+                let target = target.insert(inode);
+
+                // same inode, return early
+                if target == source {
+                    return Ok(0);
+                }
+
+                // check if target is the trap (target contains source, e.g. mv /a/b/f /a)
+                ensure!(Some(target.inum) != trap, SysError::NotEmpty);
+
+                let mut target_inner = target.lock();
+                let target_is_dir = target_inner.typ == InodeType::DIRECTORY;
+
+                // if source is dir, target must be a dir
+                ensure!(!source_is_dir || target_is_dir, SysError::NotDirectory);
+
+                // if target is dir, source must be a dir
+                ensure!(!target_is_dir || source_is_dir, SysError::IsDirectory);
+
+                // if target is dir, it must be empty
+                ensure!(
+                    !target_is_dir || Directory::is_empty(target, &mut target_inner),
+                    SysError::NotEmpty
+                );
+
+                // copy source into its new offset
+                Directory::new(new_name, source.inum as u16).write_at(
+                    &new_parent,
+                    new_locked,
+                    new_offset,
+                )?;
+
+                // target lost its old name in the parent
+                // source also lost one, but gained one, no change needed
+                target_inner.nlink -= 1;
+                target.update(&target_inner);
+
+                if target_is_dir {
+                    // removed directory's `..` no longer points to parent, remove one link.
+                    new_locked.nlink -= 1;
+                    new_parent.update(new_locked);
+                }
+            }
+        }
+
+        // 4. Remove the old name
+        Directory::new_empty()
+            .write_at(&old_parent, &mut old_inner, old_offset)
+            .expect("old entry already exists");
+
+        // 5. Clean up moved directory
+        if source_is_dir && let Some(new_inner) = &mut new_inner {
+            let mut source_inner = source.lock();
+
+            Directory::new("..", new_parent.inum as u16)
+                .write_at(source, &mut source_inner, Directory::SIZE as u32)
+                .expect("`..` already exists");
+
+            old_inner.nlink -= 1;
+            old_parent.update(&old_inner);
+
+            new_inner.nlink += 1;
+            new_parent.update(new_inner);
+        }
+
+        Ok(0)
+    })();
+
+    [source, target].into_iter().flatten().for_each(Inode::put);
     old_parent.put();
     new_parent.put();
 
-    result.map(|_| 0)
+    result
 }
 
 /// Implements [Syscall::Open](crate::syscall::Syscall::Open).
