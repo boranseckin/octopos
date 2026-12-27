@@ -3,31 +3,12 @@
 
 use user::prelude::*;
 
-use user::fs::{InodeType, Stat};
+use user::fs::{InodeType, Stat, resolve_target};
 
 const USAGE: &str = "usage: cp <source> <target>";
 
 fn stat(path: &str) -> Result<Stat, SysError> {
     File::open(path)?.stat()
-}
-
-/// Returns the path to write to:
-/// - `target_path` if it is a file,
-/// - `target_path/source_file` if it is a directory.
-fn resolve_target(source_path: &str, target_path: &str) -> String {
-    match stat(target_path) {
-        Ok(target) if target.typ == InodeType::DIRECTORY => {
-            let name = source_path
-                .rsplit('/')
-                .next()
-                .expect("rsplit yields at least once");
-            format!("{target_path}/{name}")
-        }
-
-        Ok(_) | Err(SysError::NoEntry) => target_path.to_string(),
-
-        Err(e) => exit_with_msg(format_args!("cp: cannot stat {target_path} ({e})")),
-    }
 }
 
 /// Returns whether `path` names the open file that `source` describes.
@@ -54,7 +35,10 @@ fn main(args: Args) {
         exit_with_msg("cp: cannot copy a directory");
     }
 
-    let target_path = resolve_target(source_path, args.get(1).expect("checked args"));
+    let target_path = args.get(1).expect("checked args");
+    let target_path = resolve_target(source_path, target_path)
+        .or_exit(format_args!("cp: cannot stat {target_path}"));
+
     if is_same_file(&stat, &target_path) {
         exit_with_msg("cp: same file");
     }

@@ -1,5 +1,8 @@
 use core::mem;
 
+use alloc::format;
+use alloc::string::{String, ToString};
+
 use kernel::abi::SysError;
 
 use crate::io::{self, Fd, Read, Whence, Write};
@@ -185,4 +188,25 @@ pub fn fstat(fd: Fd) -> Result<Stat, SysError> {
 pub fn chdir(path: &str) -> Result<(), SysError> {
     let cpath = validate_path(path)?;
     check_unit(raw::chdir(cpath.as_ptr()))
+}
+
+/// Returns the path that copying or moving `source` to `target` writes to:
+/// - `target/<name of source>` if `target` is a directory,
+/// - `target` itself if it is something else or doesn't exist.
+pub fn resolve_target(source_path: &str, target_path: &str) -> Result<String, SysError> {
+    let source_path = source_path.trim_end_matches('/');
+
+    match File::open(target_path).and_then(|file| file.stat()) {
+        Ok(target) if target.typ == InodeType::DIRECTORY => {
+            let name = source_path
+                .rsplit('/')
+                .next()
+                .expect("rsplit yields at least once");
+            Ok(format!("{}/{name}", target_path.trim_end_matches('/')))
+        }
+
+        Ok(_) | Err(SysError::NoEntry) => Ok(target_path.to_string()),
+
+        Err(e) => Err(e),
+    }
 }
