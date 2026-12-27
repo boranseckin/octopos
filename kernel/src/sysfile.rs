@@ -113,7 +113,7 @@ pub fn sys_link(args: &SyscallArgs) -> Result<usize> {
         let mut parent_inner = parent.lock();
 
         // add the inode to the new's parent
-        if let Err(e) = Directory::link(&parent, &mut parent_inner, name, old_inode.inum as u16) {
+        if let Err(e) = Directory::link(&parent, &mut parent_inner, name, old_inode.inum) {
             parent.unlock_put(parent_inner);
             err!(e);
         }
@@ -280,7 +280,7 @@ pub fn sys_rename(args: &SyscallArgs) -> Result<usize> {
 
         match Directory::lookup(&new_parent, new_locked, new_name)? {
             // new name does not exist, create directly
-            None => Directory::link(&new_parent, new_locked, new_name, source.inum as u16)?,
+            None => Directory::link(&new_parent, new_locked, new_name, source.inum)?,
 
             // new name does exist, possibly overwrite
             Some((new_offset, inode)) => {
@@ -310,7 +310,7 @@ pub fn sys_rename(args: &SyscallArgs) -> Result<usize> {
                 );
 
                 // copy source into its new offset
-                Directory::new(new_name, source.inum as u16).write_at(
+                Directory::new(new_name, source.inum).write_at(
                     &new_parent,
                     new_locked,
                     new_offset,
@@ -338,7 +338,7 @@ pub fn sys_rename(args: &SyscallArgs) -> Result<usize> {
         if source_is_dir && let Some(new_inner) = &mut new_inner {
             let mut source_inner = source.lock();
 
-            Directory::new("..", new_parent.inum as u16)
+            Directory::new("..", new_parent.inum)
                 .write_at(source, &mut source_inner, Directory::SIZE as u32)
                 .expect("`..` already exists");
 

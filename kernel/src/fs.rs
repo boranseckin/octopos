@@ -13,7 +13,7 @@ use crate::sync::OnceLock;
 use crate::vm::VA;
 
 /// File system magic number
-pub const FSMAGIC: u32 = 0x10203041;
+pub const FSMAGIC: u32 = 0x10203042;
 
 /// Root inode number
 pub const ROOTINO: u32 = 1;
@@ -31,8 +31,8 @@ pub const IPB: u32 = (BSIZE / size_of::<DiskInode>()) as u32;
 /// Bitmap bits per block
 pub const BPB: u32 = BSIZE as u32 * 8;
 /// Directory entry name size
-/// Makes up 64 bytes with the 2-byte `inum` in `Directory`.
-pub const DIRSIZE: usize = 62;
+/// Makes up 64 bytes with the 4-byte `inum` in `Directory`.
+pub const DIRSIZE: usize = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FsError {
@@ -783,12 +783,12 @@ impl Inode {
             // create `.` and `..` entries if it is a directory
             // no inode.nlink += 1 for `.` to avoid cyclic ref count
             if typ == InodeType::DIRECTORY {
-                Directory::link(&inode, &mut inode_inner, ".", inode.inum as u16)?;
-                Directory::link(&inode, &mut inode_inner, "..", parent.inum as u16)?;
+                Directory::link(&inode, &mut inode_inner, ".", inode.inum)?;
+                Directory::link(&inode, &mut inode_inner, "..", parent.inum)?;
             }
 
             // must be last
-            Directory::link(&parent, &mut parent_inner, name, inode.inum as u16)
+            Directory::link(&parent, &mut parent_inner, name, inode.inum)
         })();
 
         // fail
@@ -815,7 +815,7 @@ impl Inode {
 #[repr(C)]
 #[derive(Debug, Clone)]
 pub struct Directory {
-    pub inum: u16,
+    pub inum: u32,
     pub name: [u8; DIRSIZE],
 }
 
@@ -833,7 +833,7 @@ impl Directory {
 
     /// Creates an entry that names inode `inum`.
     /// `name` must fit in `DIRSIZE`, which is checked by caller (`lookup`).
-    pub fn new(name: &str, inum: u16) -> Self {
+    pub fn new(name: &str, inum: u32) -> Self {
         debug_assert!(name.len() <= DIRSIZE, "name checked by lookup");
 
         let mut entry = Self::new_empty();
@@ -914,7 +914,7 @@ impl Directory {
 
             if dir.is_name_equal(name) {
                 // entry matches path element
-                let dir_inode = Inode::get(inode.dev, dir.inum as u32)?;
+                let dir_inode = Inode::get(inode.dev, dir.inum)?;
                 return Ok(Some((offset, dir_inode)));
             }
         }
@@ -927,7 +927,7 @@ impl Directory {
         inode: &Inode,
         inner: &mut SleepLockGuard<'_, InodeInner>,
         name: &str,
-        inum: u16,
+        inum: u32,
     ) -> Result<()> {
         // check the name is not present
         if let Some((_, dir)) = Self::lookup(inode, inner, name)? {

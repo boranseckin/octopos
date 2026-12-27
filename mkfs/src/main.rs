@@ -17,7 +17,7 @@ const LOGBLOCKS: u32 = MAXOPBLOCKS * 3;
 const FSSIZE: u32 = 2000;
 
 /// File system magic number
-const FSMAGIC: u32 = 0x10203041;
+const FSMAGIC: u32 = 0x10203042;
 /// Root inode number
 pub const ROOTINO: u32 = 1;
 /// Block size
@@ -29,7 +29,7 @@ const NINDIRECT: u32 = BSIZE / (size_of::<u32>() as u32);
 /// Max file size (blocks)
 const MAXFILE: u32 = NDIRECT + NINDIRECT;
 /// Directory entry name size
-const DIRSIZE: usize = 62;
+const DIRSIZE: usize = 60;
 
 /// Inodes per block
 const IPB: u32 = BSIZE / (size_of::<DiskInode>() as u32);
@@ -114,7 +114,7 @@ impl DiskInode {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub struct Directory {
-    pub inum: u16,
+    pub inum: u32,
     pub name: [u8; DIRSIZE],
 }
 
@@ -163,7 +163,7 @@ fn main() {
     assert_eq!(rootino, ROOTINO);
 
     let mut de = Directory {
-        inum: ROOTINO as u16,
+        inum: ROOTINO,
         name: [0u8; DIRSIZE],
     };
     de.name[..1].copy_from_slice(b".");
@@ -182,7 +182,7 @@ fn main() {
         let inum = allocate_inode(&file, InodeType::FILE, &mut free_inode);
 
         let de = Directory {
-            inum: inum as u16,
+            inum,
             name: {
                 let mut n = [0u8; DIRSIZE];
                 n[..name.len()].copy_from_slice(name.to_str().unwrap().as_bytes());
