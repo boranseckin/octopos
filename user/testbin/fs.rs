@@ -5,6 +5,7 @@ use user::prelude::*;
 
 use user::fs::{DIRSIZE, InodeType, Stat, chdir, link, mkdir, rename, unlink};
 use user::io::{Whence, pipe, seek};
+use user::process::{ExitStatus, exit, fork, wait};
 use user::syscall::raw::{self, check};
 
 /// Open for both reading and writing, creating the file if it doesn't exist.
@@ -744,6 +745,175 @@ fn test_rename_releases_inodes() {
     unlink("/fs_ren_b").expect("unlink");
 }
 
+/// Asserts that `..` of the directory at `path` is the directory at `parent`.
+fn assert_parent(path: &str, parent: &str) {
+    assert_eq!(
+        stat(&format!("{path}/..")).ino,
+        stat(parent).ino,
+        "`..` of {path}"
+    );
+}
+
+/// A file can move to another directory, whether the two are unrelated or one is above the other.
+fn test_rename_across() {
+    mkdir("/fs_ren_a").expect("mkdir a");
+    mkdir("/fs_ren_a/sub").expect("mkdir a/sub");
+    mkdir("/fs_ren_b").expect("mkdir b");
+    drop(create_with("/fs_ren_a/file", b"moved"));
+    let ino = stat("/fs_ren_a/file").ino;
+
+    for (old, new) in [
+        ("/fs_ren_a/file", "/fs_ren_b/file"),     // sideways
+        ("/fs_ren_b/file", "/fs_ren_a/sub/file"), // sideways, to a different depth
+        ("/fs_ren_a/sub/file", "/fs_ren_a/file"), // up
+        ("/fs_ren_a/file", "/fs_ren_a/sub/file"), // down
+    ] {
+        rename(old, new).expect("rename");
+        assert_missing(old);
+        assert_content(new, b"moved");
+        assert_eq!(stat(new).ino, ino, "same inode, {old} to {new}");
+        assert_eq!(stat(new).nlink, 1, "file nlink, {old} to {new}");
+    }
+
+    // moving files does not change the links of directories
+    assert_eq!(stat("/fs_ren_a").nlink, 2, "a nlink");
+    assert_eq!(stat("/fs_ren_a/sub").nlink, 1, "a/sub nlink");
+    assert_eq!(stat("/fs_ren_b").nlink, 1, "b nlink");
+
+    drop(create_with("/fs_ren_b/file", b"replaced"));
+    rename("/fs_ren_a/sub/file", "/fs_ren_b/file").expect("replace");
+    assert_missing("/fs_ren_a/sub/file");
+    assert_content("/fs_ren_b/file", b"moved");
+
+    unlink("/fs_ren_b/file").expect("unlink file");
+    unlink("/fs_ren_b").expect("unlink b");
+    unlink("/fs_ren_a/sub").expect("unlink a/sub");
+    unlink("/fs_ren_a").expect("unlink a");
+}
+
+/// A directory that changes parent takes its `..`, and the link that comes with it, along.
+fn test_rename_across_directory() {
+    let root_nlink = stat("/").nlink;
+    mkdir("/fs_ren_a").expect("mkdir a");
+    mkdir("/fs_ren_b").expect("mkdir b");
+    mkdir("/fs_ren_a/dir").expect("mkdir dir");
+    drop(create_with("/fs_ren_a/dir/file", b"inside"));
+
+    rename("/fs_ren_a/dir", "/fs_ren_b/dir").expect("sideways");
+    assert_missing("/fs_ren_a/dir");
+    assert_content("/fs_ren_b/dir/file", b"inside");
+    assert_parent("/fs_ren_b/dir", "/fs_ren_b");
+    assert_parent("/fs_ren_a", "/");
+    assert_eq!(stat("/fs_ren_a").nlink, 1, "a nlink, sideways");
+    assert_eq!(stat("/fs_ren_b").nlink, 2, "b nlink, sideways");
+
+    rename("/fs_ren_a", "/fs_ren_b/dir/a").expect("down");
+    assert_missing("/fs_ren_a");
+    assert_parent("/fs_ren_b/dir/a", "/fs_ren_b/dir");
+    assert_eq!(stat("/").nlink, root_nlink + 1, "root nlink, down");
+    assert_eq!(stat("/fs_ren_b/dir").nlink, 2, "dir nlink, down");
+
+    rename("/fs_ren_b/dir/a", "/fs_ren_a").expect("up");
+    assert_missing("/fs_ren_b/dir/a");
+    assert_parent("/fs_ren_a", "/");
+    assert_eq!(stat("/").nlink, root_nlink + 2, "root nlink, up");
+    assert_eq!(stat("/fs_ren_b/dir").nlink, 1, "dir nlink, up");
+
+    // the new parent loses the link of the replaced directory and gains the moved one's
+    mkdir("/fs_ren_a/empty").expect("mkdir empty");
+    rename("/fs_ren_b/dir", "/fs_ren_a/empty").expect("replace an empty directory");
+    assert_missing("/fs_ren_b/dir");
+    assert_content("/fs_ren_a/empty/file", b"inside");
+    assert_parent("/fs_ren_a/empty", "/fs_ren_a");
+    assert_eq!(stat("/fs_ren_a").nlink, 2, "a nlink, replaced");
+    assert_eq!(stat("/fs_ren_b").nlink, 1, "b nlink, replaced");
+
+    unlink("/fs_ren_a/empty/file").expect("unlink file");
+    unlink("/fs_ren_a/empty").expect("unlink empty");
+    unlink("/fs_ren_a").expect("unlink a");
+    unlink("/fs_ren_b").expect("unlink b");
+    assert_eq!(stat("/").nlink, root_nlink, "root nlink, removed");
+}
+
+/// A directory cannot move below itself or be replaced by something inside it. Each case runs more
+/// often than the inode table has slots, so that a reference leaked by a failure is noticed.
+fn test_rename_across_errors() {
+    mkdir("/fs_ren_a").expect("mkdir a");
+    mkdir("/fs_ren_a/b").expect("mkdir a/b");
+    mkdir("/fs_ren_a/b/c").expect("mkdir a/b/c");
+    drop(create_with("/fs_ren_a/b/file", b"inside"));
+    mkdir("/fs_ren_d").expect("mkdir d");
+
+    for (old, new, error) in [
+        // into itself: directly, deeper, and over an existing directory
+        ("/fs_ren_a", "/fs_ren_a/x", SysError::InvalidArgument),
+        ("/fs_ren_a", "/fs_ren_a/b/x", SysError::InvalidArgument),
+        ("/fs_ren_a", "/fs_ren_a/b/c", SysError::InvalidArgument),
+        // over a directory that contains the source
+        ("/fs_ren_a/b", "/fs_ren_a", SysError::NotEmpty),
+        ("/fs_ren_a/b/c", "/fs_ren_a", SysError::NotEmpty),
+        ("/fs_ren_a/b/file", "/fs_ren_a", SysError::NotEmpty),
+        // unrelated parents
+        ("/fs_ren_d", "/fs_ren_a/b", SysError::NotEmpty),
+        ("/fs_ren_d", "/fs_ren_a/b/file", SysError::NotDirectory),
+        ("/fs_ren_a/b/file", "/fs_ren_d", SysError::IsDirectory),
+        ("/fs_ren_a/missing", "/fs_ren_d/x", SysError::NoEntry),
+    ] {
+        for _ in 0..60 {
+            assert_eq!(rename(old, new).err(), Some(error), "{old} to {new}");
+        }
+    }
+
+    assert_content("/fs_ren_a/b/file", b"inside");
+    assert_parent("/fs_ren_a/b", "/fs_ren_a");
+    assert_eq!(stat("/fs_ren_a").nlink, 2, "a nlink");
+    assert_eq!(stat("/fs_ren_a/b").nlink, 2, "a/b nlink");
+    assert_eq!(stat("/fs_ren_d").nlink, 1, "d nlink");
+
+    unlink("/fs_ren_d").expect("unlink d");
+    unlink("/fs_ren_a/b/file").expect("unlink file");
+    unlink("/fs_ren_a/b/c").expect("unlink a/b/c");
+    unlink("/fs_ren_a/b").expect("unlink a/b");
+    unlink("/fs_ren_a").expect("unlink a");
+}
+
+/// Two processes that move files between the same directories in opposite directions must not
+/// deadlock on the parents or lose a file.
+fn test_rename_parallel() {
+    mkdir("/fs_ren_a").expect("mkdir a");
+    mkdir("/fs_ren_a/sub").expect("mkdir a/sub");
+    drop(create_with("/fs_ren_a/x", b"x"));
+    drop(create_with("/fs_ren_a/sub/y", b"y"));
+
+    let moves = [
+        ("/fs_ren_a/x", "/fs_ren_a/sub/x"),
+        ("/fs_ren_a/sub/y", "/fs_ren_a/y"),
+    ];
+
+    for (home, away) in moves {
+        if fork().expect("fork") == 0 {
+            for _ in 0..100 {
+                rename(home, away).expect("rename away");
+                rename(away, home).expect("rename back");
+            }
+            exit(0);
+        }
+    }
+
+    for _ in moves {
+        let (_, status) = wait().expect("wait");
+        assert_eq!(status, ExitStatus::Exited(0), "child status");
+    }
+
+    assert_content("/fs_ren_a/x", b"x");
+    assert_content("/fs_ren_a/sub/y", b"y");
+
+    unlink("/fs_ren_a/sub/y").expect("unlink y");
+    unlink("/fs_ren_a/sub").expect("unlink a/sub");
+    unlink("/fs_ren_a/x").expect("unlink x");
+    unlink("/fs_ren_a").expect("unlink a");
+}
+
 fn main(_args: Args) {
     test_create_write_read();
     test_open_nonexistent();
@@ -776,6 +946,10 @@ fn main(_args: Args) {
     test_rename_directory();
     test_rename_errors();
     test_rename_releases_inodes();
+    test_rename_across();
+    test_rename_across_directory();
+    test_rename_across_errors();
+    test_rename_parallel();
 }
 
 user::entry!(main);
