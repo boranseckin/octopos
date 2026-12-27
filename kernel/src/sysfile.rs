@@ -106,6 +106,7 @@ pub fn sys_link(args: &SyscallArgs) -> Result<usize> {
 
         // make sure they are in the same device
         if parent.dev != old_inode.dev {
+            parent.put();
             err!(SysError::CrossDeviceLink);
         }
 
