@@ -3,7 +3,7 @@
 
 use user::prelude::*;
 
-use user::fs::unlink;
+use user::fs::{mkdir, unlink};
 use user::io::{close, pipe};
 use user::process::{ExitStatus, exec, fork, wait};
 
@@ -12,6 +12,8 @@ const STDERR_PATH: &str = "/tools_stderr";
 
 const FILE_A: &str = "/tools_a";
 const FILE_B: &str = "/tools_b";
+const DIR_A: &str = "/tools_dir_a";
+const DIR_B: &str = "/tools_dir_b";
 const MISSING: &str = "/tools_missing";
 
 /// More than `BufReader` holds at once, so a line of this length spans several reads.
@@ -298,6 +300,105 @@ fn test_head_tail_arguments() {
     unlink(FILE_A).expect("unlink");
 }
 
+/// Asserts that the file at `path` holds exactly `content`.
+fn assert_content(path: &str, content: &[u8]) {
+    let file = File::open(path).expect("open file to check");
+    assert_eq!(read_all(file), content, "content of {path}");
+}
+
+/// Asserts that nothing exists at `path`.
+fn assert_missing(path: &str) {
+    assert_eq!(
+        File::open(path).err(),
+        Some(SysError::NoEntry),
+        "{path} must not exist"
+    );
+}
+
+fn test_cp() {
+    write_file(FILE_A, b"new");
+    mkdir(DIR_A).expect("mkdir");
+
+    // to a new name, then over a longer file
+    check(&["cp", FILE_A, FILE_B], b"", b"", 0);
+    assert_content(FILE_B, b"new");
+    write_file(FILE_B, b"longer than new");
+    check(&["cp", FILE_A, FILE_B], b"", b"", 0);
+    assert_content(FILE_B, b"new");
+
+    // into a directory, under the name of the source
+    let inside = format!("{DIR_A}{FILE_A}");
+    for target in [DIR_A, &format!("{DIR_A}/")] {
+        check(&["cp", FILE_A, target], b"", b"", 0);
+        assert_content(&inside, b"new");
+        unlink(&inside).expect("unlink copy");
+    }
+
+    // the source would be truncated if it was opened as the target
+    check_error(&["cp", FILE_A, FILE_A], b"", "cp: same file", 1);
+    check_error(&["cp", FILE_A, "/"], b"", "cp: same file", 1);
+    assert_content(FILE_A, b"new");
+
+    check_error(&["cp", MISSING, FILE_B], b"", "cp: cannot open", 1);
+    check_error(&["cp", DIR_A, FILE_B], b"", "cp: cannot copy a dir", 1);
+    check_error(&["cp", FILE_A], b"", "usage: cp", 1);
+    assert_content(FILE_B, b"new");
+
+    unlink(FILE_A).expect("unlink a");
+    unlink(FILE_B).expect("unlink b");
+    unlink(DIR_A).expect("unlink dir");
+}
+
+fn test_mv() {
+    write_file(FILE_A, b"moved");
+    mkdir(DIR_A).expect("mkdir a");
+    mkdir(DIR_B).expect("mkdir b");
+
+    // to a new name, then over an existing file
+    check(&["mv", FILE_A, FILE_B], b"", b"", 0);
+    assert_missing(FILE_A);
+    assert_content(FILE_B, b"moved");
+    write_file(FILE_A, b"replaced");
+    check(&["mv", FILE_B, FILE_A], b"", b"", 0);
+    assert_missing(FILE_B);
+    assert_content(FILE_A, b"moved");
+
+    // onto itself, which leaves it alone
+    check(&["mv", FILE_A, FILE_A], b"", b"", 0);
+    check(&["mv", FILE_A, "/"], b"", b"", 0);
+    assert_content(FILE_A, b"moved");
+
+    // into a directory, and back
+    let inside = format!("{DIR_A}{FILE_A}");
+    for target in [DIR_A, &format!("{DIR_A}/")] {
+        check(&["mv", FILE_A, target], b"", b"", 0);
+        assert_missing(FILE_A);
+        assert_content(&inside, b"moved");
+        check(&["mv", &inside, "/"], b"", b"", 0);
+        assert_missing(&inside);
+        assert_content(FILE_A, b"moved");
+    }
+
+    // a directory moves into another one, even if that is empty and could be replaced
+    check(&["mv", FILE_A, DIR_A], b"", b"", 0);
+    check(&["mv", &format!("{DIR_A}/"), DIR_B], b"", b"", 0);
+    assert_missing(DIR_A);
+    assert_content(&format!("{DIR_B}{DIR_A}{FILE_A}"), b"moved");
+    check(&["mv", &format!("{DIR_B}{DIR_A}"), "/"], b"", b"", 0);
+    assert_content(&inside, b"moved");
+
+    // a failure names the path it tried
+    let error = format!("mv: cannot move {MISSING} to {DIR_B}{MISSING}");
+    check_error(&["mv", MISSING, DIR_B], b"", &error, 1);
+    let error = format!("mv: cannot move {DIR_A} to {DIR_A}{DIR_A}");
+    check_error(&["mv", DIR_A, DIR_A], b"", &error, 1);
+    check_error(&["mv", FILE_A], b"", "usage: mv", 1);
+
+    unlink(&inside).expect("unlink file");
+    unlink(DIR_A).expect("unlink a");
+    unlink(DIR_B).expect("unlink b");
+}
+
 fn main(_args: Args) {
     test_head();
     test_tail();
@@ -305,6 +406,8 @@ fn main(_args: Args) {
     test_grep_patterns();
     test_grep_lines();
     test_grep_files();
+    test_cp();
+    test_mv();
 }
 
 user::entry!(main);
