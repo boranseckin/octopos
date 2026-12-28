@@ -100,6 +100,9 @@ impl<'a> Tokenizer<'a> {
 
         if let Some(c) = self.next() {
             match c {
+                // comments
+                '#' => None,
+
                 // single-char tokens
                 '|' | '(' | ')' | ';' | '&' | '<' => Some(&self.input[start..self.cursor]),
 
