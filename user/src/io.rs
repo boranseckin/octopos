@@ -170,10 +170,16 @@ impl<R: Read> BufReader<R> {
     const CAPACITY: usize = 4096;
 
     pub fn new(inner: R) -> Self {
+        Self::with_capacity(Self::CAPACITY, inner)
+    }
+
+    pub fn with_capacity(capacity: usize, inner: R) -> Self {
+        assert!(capacity > 0, "capacity must be greater than zero");
+
         Self {
             inner,
-            // use heap allocation since capacity is big
-            buffer: vec![0u8; Self::CAPACITY].into_boxed_slice(),
+            // use heap allocation since default capacity is big
+            buffer: vec![0u8; capacity].into_boxed_slice(),
             start: 0,
             end: 0,
         }

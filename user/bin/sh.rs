@@ -7,8 +7,10 @@ use core::str::Chars;
 use user::prelude::*;
 
 use user::fs::{MAXPATH, chdir};
-use user::io::{Ioctl, LineEditor, close, ioctl, pipe};
+use user::io::{BufReader, Ioctl, LineEditor, Stdin, close, ioctl, pipe};
 use user::process::{ExitStatus, KillCause, exec, fork, wait};
+
+const USAGE: &str = "usage: sh [<file>]";
 
 const MAXARGS: usize = 16;
 const MAXNODES: usize = 16;
@@ -463,11 +465,76 @@ fn report(status: ExitStatus) {
     }
 }
 
-fn main(_args: Args) {
+fn handle_line(line: &str, interactive: bool) {
+    let mut tokenizer = Tokenizer::new(line);
+
+    match tokenizer.next_token() {
+        Some("exit") => exit(0),
+
+        Some("cd") => {
+            // chdir must happen from the parent, do not fork
+            let path = tokenizer.next_token().unwrap_or("/");
+            if let Err(e) = chdir(path) {
+                eprintln!("sh: cannot change to directory {} ({})", path, e);
+            }
+        }
+
+        Some(_) => {
+            // Fork first, then parse & execute in child
+            let pid = match fork() {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("sh: cannot fork ({e})");
+                    return;
+                }
+            };
+
+            if pid == 0 {
+                let mut parser = Parser::new(line);
+                let root = parser.parse().or_exit("sh: syntax error");
+                run_cmd(root, &parser.arena);
+            } else {
+                if interactive {
+                    ioctl(Fd::STDIN, Ioctl::CONSOLE_SET_FG_PID, pid)
+                        .or_exit("sh: cannot set console pid");
+                }
+
+                let (_, cause) = wait().or_exit("sh: cannot wait");
+                report(cause);
+
+                if interactive {
+                    ioctl(Fd::STDIN, Ioctl::CONSOLE_SET_FG_PID, 0)
+                        .or_exit("sh: cannot unset console pid");
+                }
+            }
+        }
+
+        None => {}
+    }
+}
+
+fn run_script(mut reader: BufReader<impl Read>) {
+    let mut buf = vec![];
+    while reader
+        .read_until(b'\n', &mut buf)
+        .or_exit("sh: cannot read script")
+        > 0
+    {
+        let line = str::from_utf8(&buf).or_exit("sh: script is not valid UTF-8");
+        handle_line(line, false);
+        buf.clear();
+    }
+}
+
+fn main(args: Args) {
+    if args.len() > 1 {
+        exit_with_msg(USAGE);
+    }
+
     // ensure that three file descriptors are open
     loop {
         let console =
-            File::open_with("console", OpenFlag::READ_WRITE).or_exit("sh: cannot open console");
+            File::open_with("/console", OpenFlag::READ_WRITE).or_exit("sh: cannot open console");
 
         // All three are open once the console lands above them; drop closes that extra one.
         if console.as_fd().as_raw() >= 3 {
@@ -478,55 +545,20 @@ fn main(_args: Args) {
         console.into_fd();
     }
 
-    // test stdin is the console and not a redirected stream.
-    // setting raw to 0 is harmless, and will be overwritten by `read_line` shortly.
-    ioctl(Fd::STDIN, Ioctl::CONSOLE_SET_RAW, 0).or_exit("sh: stdin is not a console");
-
-    let mut editor = LineEditor::with_history("/etc/sh_history");
-    while let Some(line) = editor.read_line("$ ") {
-        if line.is_empty() {
-            continue;
+    if let Some(path) = args.get(0) {
+        let file = File::open(path).or_exit(format_args!("sh: cannot open {path}"));
+        run_script(BufReader::new(file));
+    } else if ioctl(Fd::STDIN, Ioctl::CONSOLE_SET_RAW, 0).is_ok() {
+        // test stdin is the console and not a redirected stream.
+        // setting raw to 0 is harmless, and will be overwritten by `read_line` shortly.
+        let mut editor = LineEditor::with_history("/etc/sh_history");
+        while let Some(line) = editor.read_line("$ ") {
+            handle_line(line, true);
         }
-
-        let mut tokenizer = Tokenizer::new(line);
-
-        match tokenizer.next_token() {
-            Some("exit") => exit(0),
-
-            Some("cd") => {
-                // chdir must happen from the parent, do not fork
-                let path = tokenizer.next_token().unwrap_or("/");
-                if let Err(e) = chdir(path) {
-                    eprintln!("sh: cannot change to directory {} ({})", path, e);
-                }
-            }
-
-            Some(_) => {
-                // Fork first, then parse & execute in child
-                let pid = match fork() {
-                    Ok(p) => p,
-                    Err(e) => {
-                        eprintln!("sh: cannot fork ({e})");
-                        continue;
-                    }
-                };
-
-                if pid == 0 {
-                    let mut parser = Parser::new(line);
-                    let root = parser.parse().or_exit("sh: syntax error");
-                    run_cmd(root, &parser.arena);
-                } else {
-                    ioctl(Fd::STDIN, Ioctl::CONSOLE_SET_FG_PID, pid)
-                        .or_exit("sh: cannot set console pid");
-                    let (_, cause) = wait().or_exit("sh: cannot wait");
-                    report(cause);
-                    ioctl(Fd::STDIN, Ioctl::CONSOLE_SET_FG_PID, 0)
-                        .or_exit("sh: cannot unset console pid");
-                }
-            }
-
-            None => continue,
-        }
+    } else {
+        // not a console, so this must be a redirected stream (fd 0).
+        // children share stdin (fd 0), so never read past the current line.
+        run_script(BufReader::with_capacity(1, Stdin));
     }
 }
 
