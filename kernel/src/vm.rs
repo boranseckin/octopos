@@ -799,7 +799,8 @@ impl Uvm {
 
         let va = va.round_down();
 
-        if let pte = self.walk_mut(va, false)?
+        // ignore error of walk_mut (unmapped pte), case 4 will handle that.
+        if let Ok(pte) = self.walk_mut(va, false)
             && pte.is_v()
         {
             if !pte.is_u() || !pte.is_cow() {

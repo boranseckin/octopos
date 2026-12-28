@@ -1,8 +1,10 @@
 #![no_std]
 #![no_main]
 
-use user::env::Args;
-use user::process::{ExitStatus, exit, fork, sbrk, wait};
+use user::prelude::*;
+
+use user::io::pipe;
+use user::process::{ExitStatus, fork, sbrk, wait};
 
 /// Verify parent and child see independent copies of the same page after a write.
 fn test_basic_cow() {
@@ -98,11 +100,54 @@ fn test_cow_lazy() {
     );
 }
 
+/// The kernel should copy a shared page before writing to it, like a write from the program does.
+fn test_kernel_write() {
+    let base = sbrk(0x1000).expect("grow");
+    let page = unsafe { core::slice::from_raw_parts_mut(base as *mut u8, 1) };
+    page[0] = 1;
+
+    let (mut reader, mut writer) = pipe().expect("pipe");
+    writer.write_all(&[2, 3]).expect("write to pipe");
+
+    if fork().expect("fork") == 0 {
+        assert_eq!(reader.read(page), Ok(1), "read into a shared page in child");
+        assert_eq!(page[0], 2);
+        exit(0);
+    }
+
+    let (_, status) = wait().expect("wait");
+    assert_eq!(status, ExitStatus::Exited(0), "child did not exit cleanly");
+    assert_eq!(page[0], 1, "parent saw the kernel's write for the child");
+
+    assert_eq!(
+        reader.read(page),
+        Ok(1),
+        "read into a shared page in parent"
+    );
+    assert_eq!(page[0], 3);
+}
+
+/// The kernel should not write to program text, which is read-only but not copy-on-write.
+fn test_kernel_write_text() {
+    let text = main as *const () as *mut u8;
+    let original = unsafe { text.read_volatile() };
+
+    let (mut reader, mut writer) = pipe().expect("pipe");
+    writer.write_all(&[!original]).expect("write to pipe");
+
+    let target = unsafe { core::slice::from_raw_parts_mut(text, 1) };
+    // either an error or a short count
+    assert_eq!(reader.read(target).unwrap_or(0), 0, "read into text");
+    assert_eq!(unsafe { text.read_volatile() }, original, "text changed");
+}
+
 fn main(_args: Args) {
     test_basic_cow();
     test_fork_chain();
     test_full_page();
     test_cow_lazy();
+    test_kernel_write();
+    test_kernel_write_text();
 }
 
 user::entry!(main);
