@@ -856,9 +856,9 @@ impl Uvm {
                 err!(VmError::InvalidAddress);
             }
 
-            let pa0 = match self.walk_addr(VA::from(va0)) {
-                Ok(pa0) => pa0,
-                Err(_) => self.vmfault(VA::from(va0))?,
+            let pa0 = match self.walk(VA::from(va0)) {
+                Ok(pte) if pte.is_v() && pte.is_u() && pte.is_w() => pte.as_pa(),
+                _ => self.vmfault(VA::from(va0))?,
             };
 
             let pte = self.walk(VA::from(va0))?;
