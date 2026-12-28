@@ -5,7 +5,7 @@ use user::prelude::*;
 
 use user::fs::{mkdir, unlink};
 use user::io::{close, pipe};
-use user::process::{ExitStatus, exec, fork, wait};
+use user::process::{ExitStatus, KillCause, exec, fork, getpid, kill, wait};
 
 /// Collects a program's stderr. A file rather than a second pipe, so that one reader is enough.
 const STDERR_PATH: &str = "/tools_stderr";
@@ -15,6 +15,10 @@ const FILE_B: &str = "/tools_b";
 const DIR_A: &str = "/tools_dir_a";
 const DIR_B: &str = "/tools_dir_b";
 const MISSING: &str = "/tools_missing";
+const SCRIPT: &str = "/tools_script";
+
+/// Argument that makes this program kill itself, so that `sh` has a command that dies.
+const ABORT: &str = "abort";
 
 /// More than `BufReader` holds at once, so a line of this length spans several reads.
 const LONG_LINE: usize = 5000;
@@ -399,7 +403,131 @@ fn test_mv() {
     unlink(DIR_B).expect("unlink b");
 }
 
-fn main(_args: Args) {
+/// Checks a script that prints exactly `stdout` and exits with `code`, both when `sh` reads it from
+/// stdin and when it is given as a file.
+fn check_script(script: &str, stdout: &str, code: u8) {
+    check(&["sh"], script.as_bytes(), stdout.as_bytes(), code);
+    write_file(SCRIPT, script.as_bytes());
+    check(&["sh", SCRIPT], b"", stdout.as_bytes(), code);
+}
+
+/// Checks a script file that prints exactly `stdout` and an error starting with `error`, and exits
+/// with `code`.
+fn check_script_error(script: &str, stdout: &str, error: &str, code: u8) {
+    write_file(SCRIPT, script.as_bytes());
+    check_error(&["sh", SCRIPT], stdout.as_bytes(), error, code);
+}
+
+fn test_sh_input() {
+    check_script("", "", 0);
+    check_script("echo one\necho two\n", "one\ntwo\n", 0);
+    check_script("echo no newline", "no newline\n", 0);
+
+    // comments start only at the start of a token
+    check_script("#!/sh\n\n  # indented\necho a#b # c\n", "a#b\n", 0);
+
+    // commands share the stdin that the script comes from, so sh must not read ahead of them
+    check(
+        &["sh"],
+        b"cat\necho not a command\n",
+        b"echo not a command\n",
+        0,
+    );
+
+    // a script file leaves stdin to its commands
+    write_file(SCRIPT, b"cat\necho done\n");
+    check(&["sh", SCRIPT], b"typed\n", b"typed\ndone\n", 0);
+
+    write_file(SCRIPT, b"echo \xff\n");
+    check_error(&["sh", SCRIPT], b"", "sh: script is not valid UTF-8", 1);
+    check_error(&["sh", MISSING], b"", "sh: cannot open /tools_missing", 1);
+    check_error(&["sh", SCRIPT, SCRIPT], b"", "usage: sh", 1);
+
+    unlink(SCRIPT).expect("unlink script");
+}
+
+fn test_sh_status() {
+    write_file(FILE_A, b"text\n");
+    let fail = format!("grep missing {FILE_A}\n");
+
+    // the last command decides, and lines without one keep its status
+    check_script(&fail, "", 1);
+    check_script(&format!("{fail}\n# comment\n"), "", 1);
+    check_script(&format!("{fail}echo reset\n"), "reset\n", 0);
+
+    check_script("exit 3\necho unreachable\n", "", 3);
+    check_script(&format!("{fail}exit\n"), "", 1);
+    check_script(&format!("{fail}exit 0\n"), "", 0);
+    check_script_error("exit 256\n", "", "sh: invalid exit code 256", 1);
+
+    // missing, not executable, and killed
+    let error = "sh: cannot execute tools_missing";
+    check_script_error("tools_missing\n", "", error, 127);
+    check_script_error("tools_a\n", "", "sh: cannot execute tools_a", 126);
+    let aborted = 128 + KillCause::Abort as u8;
+    check_script_error("_tools abort\n", "", "aborted", aborted);
+
+    // a pipeline has the status of its right side, whichever side ends first
+    check_script(&format!("grep missing {FILE_A} | cat\n"), "", 0);
+    check_script(&format!("echo text | {fail}"), "", 1);
+    check_script(&format!("sleep 1 | {fail}"), "", 1);
+    check_script_error("_tools abort | cat\n", "", "aborted", 0);
+    check_script_error("echo text | _tools abort\n", "", "aborted", aborted);
+
+    // a syntax error ends only its own line
+    let error = "sh: syntax error";
+    check_script_error(")\n", "", error, 1);
+    check_script_error(")\necho after\n", "after\n", error, 0);
+
+    unlink(FILE_A).expect("unlink a");
+    unlink(SCRIPT).expect("unlink script");
+}
+
+fn test_sh_commands() {
+    check_script("echo one; echo two\n", "one\ntwo\n", 0);
+    check_script("(echo one; echo two) | grep two\n", "two\n", 0);
+    check_script("echo one | cat | cat\n", "one\n", 0);
+    check_script("echo background &\n", "background\n", 0);
+
+    let script = format!("echo one > {FILE_A}\necho two >> {FILE_A}\ncat < {FILE_A}\n");
+    check_script(&script, "one\ntwo\n", 0);
+
+    // the left side of a pipeline runs once
+    write_file(FILE_A, b"");
+    check(
+        &["sh"],
+        format!("echo once >> {FILE_A} | cat\n").as_bytes(),
+        b"",
+        0,
+    );
+    assert_content(FILE_A, b"once\n");
+
+    // cd lasts for the rest of the script, and sh also starts outside the root directory
+    mkdir(DIR_A).expect("mkdir a");
+    write_file(FILE_B, b"cat file\n");
+    check_script(
+        &format!("cd {DIR_A}\necho inside > file\nsh {FILE_B}\n"),
+        "inside\n",
+        0,
+    );
+    let inside = format!("{DIR_A}/file");
+    assert_content(&inside, b"inside\n");
+    check_script(&format!("grep missing {FILE_A}\ncd /\n"), "", 0);
+    let error = "sh: cannot change to directory /tools_missing";
+    check_script_error("cd /tools_missing\n", "", error, 1);
+
+    unlink(&inside).expect("unlink inside");
+    unlink(DIR_A).expect("unlink directory");
+    unlink(FILE_A).expect("unlink a");
+    unlink(FILE_B).expect("unlink b");
+    unlink(SCRIPT).expect("unlink script");
+}
+
+fn main(args: Args) {
+    if args.get(0) == Some(ABORT) {
+        kill(getpid(), KillCause::Abort).expect("kill this process");
+    }
+
     test_head();
     test_tail();
     test_head_tail_arguments();
@@ -408,6 +536,9 @@ fn main(_args: Args) {
     test_grep_files();
     test_cp();
     test_mv();
+    test_sh_input();
+    test_sh_status();
+    test_sh_commands();
 }
 
 user::entry!(main);
