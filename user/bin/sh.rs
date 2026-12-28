@@ -387,31 +387,42 @@ fn run_cmd(cmd: CommandType, arena: &Arena) -> ! {
 
                     // exec writes to STDOUT will go to fd 1, which is now the pipe
                     arena.node(left)
-                } else if fork().or_exit("sh: cannot fork") == 0 {
-                    // won't write to pipe, close write side
-                    drop(write_file);
-                    // close STDIN to free fd 0
-                    close(Fd::STDIN).expect("stdin to be open");
-                    // dup the read end into the lowest free fd (0)
-                    // into_fd keeps it open after the clone
-                    read_file
-                        .try_clone()
-                        .or_exit("sh: cannot duplicate read end")
-                        .into_fd();
-                    // won't need the original fd anymore
-                    drop(read_file);
-
-                    // exec reads from STDIN will come from fd 0, which is now the pipe
-                    arena.node(right)
                 } else {
-                    // parent closes pipes before waiting, or the right side would never see EOF
-                    drop(read_file);
-                    drop(write_file);
-                    let (_, status1) = wait().or_exit("sh: cannot wait");
-                    report(status1);
-                    let (_, status2) = wait().or_exit("sh: cannot wait");
-                    report(status2);
-                    exit(0);
+                    let right_child = fork().or_exit("sh: cannot fork");
+                    if right_child == 0 {
+                        // won't write to pipe, close write side
+                        drop(write_file);
+                        // close STDIN to free fd 0
+                        close(Fd::STDIN).expect("stdin to be open");
+                        // dup the read end into the lowest free fd (0)
+                        // into_fd keeps it open after the clone
+                        read_file
+                            .try_clone()
+                            .or_exit("sh: cannot duplicate read end")
+                            .into_fd();
+                        // won't need the original fd anymore
+                        drop(read_file);
+
+                        // exec reads from STDIN will come from fd 0, which is now the pipe
+                        arena.node(right)
+                    } else {
+                        // parent closes pipes before waiting, or the right side would never see EOF
+                        drop(read_file);
+                        drop(write_file);
+
+                        // exit status of pipeline should be the right side's
+                        // but either side can finish first, so check pids
+                        let mut code = 0;
+                        for _ in 0..2 {
+                            let (pid, status) = wait().or_exit("sh: cannot wait");
+                            let child_code = report(status);
+                            if pid == right_child {
+                                code = child_code;
+                            }
+                        }
+
+                        exit(code);
+                    }
                 }
             }
 
@@ -443,6 +454,8 @@ fn run_cmd(cmd: CommandType, arena: &Arena) -> ! {
     }
 }
 
+/// Executes a commands.
+/// Exits with code `127` if command was not found or `126` if command failed to execute.
 fn exec_cmd(cmd: &str, args: &[&str]) -> ! {
     if cmd.len() >= MAXPATH {
         exit_with_msg("sh: command too long");
@@ -455,31 +468,52 @@ fn exec_cmd(cmd: &str, args: &[&str]) -> ! {
     let path_str = unsafe { core::str::from_utf8_unchecked(&path_buf[..1 + cmd.len()]) };
 
     let err = exec(path_str, args);
-    exit_with_msg(format_args!("sh: cannot execute {cmd} ({err})"));
+    eprintln!("sh: cannot execute {cmd} ({err})");
+    exit(if err == SysError::NoEntry { 127 } else { 126 });
 }
 
-fn report(status: ExitStatus) {
+/// Returns a numerical exit status code and prints the cause if the process was killed.
+/// `Interrupt` and `BrokenPipe` are ignored.
+fn report(status: ExitStatus) -> u8 {
     match status {
-        ExitStatus::Exited(_) => {}
-        ExitStatus::Killed(cause) => match cause {
-            KillCause::Interrupt | KillCause::BrokenPipe => {}
-            _ => eprintln!("{cause}"),
-        },
+        ExitStatus::Exited(code) => code,
+        ExitStatus::Killed(cause) => {
+            match cause {
+                KillCause::Interrupt | KillCause::BrokenPipe => {}
+                _ => eprintln!("{cause}"),
+            }
+            128 + cause as u8
+        }
     }
 }
 
-fn handle_line(line: &str, interactive: bool) {
+/// Parses `line` and dispatches the command.
+/// `exit` and `cd` are handled from the parent, other commands fork before executing.
+/// `last` holds the value of the last executed line's status code.
+/// `interactive` dictates if console's foreground pid is set or not (for ctrl-C).
+fn handle_line(line: &str, last: u8, interactive: bool) -> u8 {
     let mut tokenizer = Tokenizer::new(line);
 
     match tokenizer.next_token() {
-        Some("exit") => exit(0),
+        Some("exit") => {
+            let code = tokenizer.next_token().map_or(last, |arg| {
+                arg.parse()
+                    .ok()
+                    .or_exit(format_args!("sh: invalid exit code {arg}"))
+            });
+            exit(code);
+        }
 
         Some("cd") => {
             // chdir must happen from the parent, do not fork
             let path = tokenizer.next_token().unwrap_or("/");
+
             if let Err(e) = chdir(path) {
                 eprintln!("sh: cannot change to directory {} ({})", path, e);
+                return 1;
             }
+
+            0
         }
 
         Some(_) => {
@@ -488,7 +522,7 @@ fn handle_line(line: &str, interactive: bool) {
                 Ok(p) => p,
                 Err(e) => {
                     eprintln!("sh: cannot fork ({e})");
-                    return;
+                    return 1;
                 }
             };
 
@@ -502,31 +536,39 @@ fn handle_line(line: &str, interactive: bool) {
                         .or_exit("sh: cannot set console pid");
                 }
 
-                let (_, cause) = wait().or_exit("sh: cannot wait");
-                report(cause);
+                let (_, status) = wait().or_exit("sh: cannot wait");
+                let code = report(status);
 
                 if interactive {
                     ioctl(Fd::STDIN, Ioctl::CONSOLE_SET_FG_PID, 0)
                         .or_exit("sh: cannot unset console pid");
                 }
+
+                code
             }
         }
 
-        None => {}
+        None => last,
     }
 }
 
-fn run_script(mut reader: BufReader<impl Read>) {
+/// Executes the script line by line from the reader.
+/// Exits with error if the script includes non-UTF-8 characters.
+fn run_script(mut reader: BufReader<impl Read>) -> u8 {
+    let mut status = 0;
     let mut buf = vec![];
+
     while reader
         .read_until(b'\n', &mut buf)
         .or_exit("sh: cannot read script")
         > 0
     {
         let line = str::from_utf8(&buf).or_exit("sh: script is not valid UTF-8");
-        handle_line(line, false);
+        status = handle_line(line, status, false);
         buf.clear();
     }
+
+    status
 }
 
 fn main(args: Args) {
@@ -548,21 +590,25 @@ fn main(args: Args) {
         console.into_fd();
     }
 
-    if let Some(path) = args.get(0) {
+    let exit_code = if let Some(path) = args.get(0) {
         let file = File::open(path).or_exit(format_args!("sh: cannot open {path}"));
-        run_script(BufReader::new(file));
+        run_script(BufReader::new(file))
     } else if ioctl(Fd::STDIN, Ioctl::CONSOLE_SET_RAW, 0).is_ok() {
         // test stdin is the console and not a redirected stream.
         // setting raw to 0 is harmless, and will be overwritten by `read_line` shortly.
         let mut editor = LineEditor::with_history("/etc/sh_history");
+        let mut exit_code = 0;
         while let Some(line) = editor.read_line("$ ") {
-            handle_line(line, true);
+            exit_code = handle_line(line, exit_code, true);
         }
+        exit_code
     } else {
         // not a console, so this must be a redirected stream (fd 0).
         // children share stdin (fd 0), so never read past the current line.
-        run_script(BufReader::with_capacity(1, Stdin));
-    }
+        run_script(BufReader::with_capacity(1, Stdin))
+    };
+
+    exit(exit_code);
 }
 
 user::entry!(main);
