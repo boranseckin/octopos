@@ -19,31 +19,32 @@ const INTERVAL: Duration = Duration::from_secs(1);
 const ICMP_ECHO_REQUEST: u8 = 8;
 const ICMP_ECHO_REPLY: u8 = 0;
 
-/// ICMP header (type, code, checksum, ident, seq) followed by the send time in milliseconds.
+/// ICMP header (type, code, checksum, ident, seq) followed by the send time in nanoseconds.
 const ICMP_HEADER_SIZE: usize = 8;
 const MSG_SIZE: usize = ICMP_HEADER_SIZE + size_of::<u64>();
 
 /// Builds an Echo Request. Checksum and ident are left zero; the kernel fills them in.
-fn echo_request(seq: u16, sent: u64) -> [u8; MSG_SIZE] {
+fn echo_request(seq: u16, sent: Duration) -> [u8; MSG_SIZE] {
     let mut msg = [0u8; MSG_SIZE];
 
     msg[0] = ICMP_ECHO_REQUEST;
     msg[1] = 0; // code
     // msg[2..4]: checksum, msg[4..6]: ident
     msg[6..8].copy_from_slice(&seq.to_be_bytes());
-    msg[8..].copy_from_slice(&sent.to_be_bytes());
+    msg[8..].copy_from_slice(&(sent.as_nanos() as u64).to_be_bytes());
 
     msg
 }
 
 /// Parses an Echo Reply, returning its seq and send time, or `None` if it is not a reply.
-fn parse_echo_reply(msg: &[u8]) -> Option<(u16, u64)> {
+fn parse_echo_reply(msg: &[u8]) -> Option<(u16, Duration)> {
     if msg.len() < MSG_SIZE || msg[0] != ICMP_ECHO_REPLY {
         return None;
     }
 
     let seq = u16::from_be_bytes(msg[6..8].try_into().ok()?);
     let sent = u64::from_be_bytes(msg[8..MSG_SIZE].try_into().ok()?);
+    let sent = Duration::from_nanos(sent);
 
     Some((seq, sent))
 }
@@ -71,7 +72,7 @@ fn main(args: Args) {
         .or_exit("cannot set receive timeout");
 
     for seq in 0..count {
-        let msg = echo_request(seq, uptime().as_millis() as u64);
+        let msg = echo_request(seq, uptime());
         socket.send(&msg, dest).or_exit("cannot send");
 
         // skip stale replies to earlier requests until ours arrives
@@ -90,13 +91,14 @@ fn main(args: Args) {
 
             match parse_echo_reply(reply.data) {
                 Some((reply_seq, sent)) if reply_seq == seq => {
-                    let rtt = (uptime().as_millis() as u64).saturating_sub(sent);
+                    let rtt = uptime().saturating_sub(sent).as_micros();
                     println!(
-                        "{} bytes from {}: seq={} time={} ms",
+                        "{} bytes from {}: seq={} time={}.{:03} ms",
                         reply.len(),
                         ip,
                         seq,
-                        rtt
+                        rtt / 1000,
+                        rtt % 1000,
                     );
                     break;
                 }
