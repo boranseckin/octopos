@@ -914,6 +914,45 @@ fn test_rename_parallel() {
     unlink("/fs_ren_a").expect("unlink a");
 }
 
+/// Every lookup from a removed working directory must fail, including `.` and `..`, and nothing can
+/// be created in it. When its parent is removed too, `..` names a freed inode, which used to panic
+/// the kernel. The failures run more often than the inode table has slots, so that a reference
+/// leaked by one is noticed.
+fn test_removed_directory() {
+    drop(create_with("/fs_rm_file", b"kept"));
+
+    for remove_parent in [false, true] {
+        mkdir("/fs_rm_a").expect("mkdir a");
+        mkdir("/fs_rm_a/b").expect("mkdir a/b");
+        chdir("/fs_rm_a/b").expect("chdir");
+
+        unlink("/fs_rm_a/b").expect("unlink the working directory");
+        if remove_parent {
+            unlink("/fs_rm_a").expect("unlink its parent");
+        }
+
+        let missing = Some(SysError::NoEntry);
+        for _ in 0..60 {
+            assert_eq!(File::open(".").err(), missing, "open .");
+            assert_eq!(File::open("..").err(), missing, "open ..");
+            assert_eq!(chdir("..").err(), missing, "chdir ..");
+            assert_eq!(File::create("file").err(), missing, "create");
+            assert_eq!(mkdir("dir").err(), missing, "mkdir");
+            assert_eq!(link("/fs_rm_file", "file").err(), missing, "link");
+        }
+
+        // absolute paths don't depend on the working directory
+        assert_eq!(stat("/fs_rm_file").nlink, 1, "nlink after failed links");
+        chdir("/").expect("chdir back");
+
+        if !remove_parent {
+            unlink("/fs_rm_a").expect("unlink a");
+        }
+    }
+
+    unlink("/fs_rm_file").expect("unlink file");
+}
+
 fn main(_args: Args) {
     test_create_write_read();
     test_open_nonexistent();
@@ -950,6 +989,7 @@ fn main(_args: Args) {
     test_rename_across_directory();
     test_rename_across_errors();
     test_rename_parallel();
+    test_removed_directory();
 }
 
 user::entry!(main);
