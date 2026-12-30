@@ -10,7 +10,7 @@ history. Memory management includes lazy page allocation and copy-on-write fork.
 a small IPv4 stack (ARP, ICMP, UDP, routing) let it get an address over DHCP, resolve names over
 DNS, and ping hosts.
 
-Run the test suite with `./test.sh`. It boots a separate image that runs every program in
+Run the test suite with `./scripts/test.sh`. It boots a separate image that runs every program in
 `user/testbin/` and powers off.
 
 ## Usage
@@ -20,50 +20,62 @@ Run the test suite with `./test.sh`. It boots a separate image that runs every p
 - Rust nightly toolchain
 - qemu-system-riscv64
 - riscv64-elf-gdb (for debugging)
-- iproute2 (for network setup)
-- dnsmasq (for dhcp and dns)
+- iproute2 and dnsmasq (optional, for a real network link on Linux)
 
 ### Build and Run
 
 ```bash
-# Build kernel and user programs
-cargo build --release
-
-# Create and populate the filesystem image
-qemu-img create target/fs.img 2G
-./mkfs.sh
-
-# Create a network interface (octopos0)
-./setup_net.sh
-
-# Optional: Start a DHCP and DNS server (in a second terminal)
-# dnsmasq hands out addresses, tells dhcpc to use it for DNS, and forwards lookups using the
-# host's resolvers. octo.test is answered locally, so `host octo.test` and `ping octo.test`
-# work even when outbound traffic is blocked.
-sudo dnsmasq -d \
-    --interface=octopos0 \
-    --bind-interfaces \
-    --no-hosts \
-    --host-record=octo.test,192.168.10.1 \
-    --dhcp-range=192.168.10.10,192.168.10.100,12h
-
-# Run in QEMU
+# Build everything, create the filesystem image and run in QEMU
 cargo run --release
+```
+
+The filesystem image, `target/fs.img`, is kept between runs until a user program changes. It is then
+replaced, and files created in octopos are lost. Set `OCTOPOS_KEEP_FS=1` to boot the existing image
+anyway, or delete it to start with a new one.
+
+### Networking
+
+By default, octopos uses the NAT and DHCP server built into QEMU. It can reach the internet without
+any setup, but the host can't reach octopos.
+
+For a real link to the host on Linux, create the `octopos0` interface. `cargo run` uses it whenever
+it exists:
+
+```bash
+./scripts/net.sh up --dhcp   # create the interface and start dnsmasq
+./scripts/net.sh down        # stop dnsmasq and delete the interface
+```
+
+`dnsmasq` gives octopos an address and answers its DNS queries using the host's resolvers. It also
+resolves `octo.test` to the host, so `ping octo.test` works without internet access. Leave out
+`--dhcp` to run your own server or configure octopos by hand. The logs are in the system log
+(`journalctl -t dnsmasq -t dnsmasq-dhcp`).
+
+This link only reaches the host, since `net.sh` doesn't set up forwarding or NAT. Use
+`OCTOPOS_NET=user` to reach the internet while the interface exists.
+
+Set `OCTOPOS_NET` to choose the backend yourself: `user` for QEMU's NAT, `tap` for `octopos0`, or
+`vmnet` for the NAT and DHCP server provided by macOS, which lets the host reach octopos but runs
+QEMU with `sudo`.
+
+```bash
+OCTOPOS_NET=vmnet cargo run --release
 ```
 
 ### Debugging
 
-The QEMU runner in `.cargo/config.toml` includes `-s`, which always opens a GDB server on
-`tcp::1234`. To halt the kernel at startup and wait for a debugger to attach, add `-S` to the
-runner flags, then connect from a second terminal:
+Arguments after `--` are passed to QEMU. `-s` opens a GDB server on `tcp::1234`, and `-S` halts the
+kernel at startup until a debugger connects:
 
 ```bash
-cargo build          # build with debug info
-cargo run            # QEMU starts frozen, waiting for GDB
+cargo run -- -s -S   # build with debug info; QEMU starts frozen, waiting for GDB
 
 # in a second terminal:
 riscv64-elf-gdb      # .gdbinit connects to port 1234 and loads symbols automatically
 ```
+
+To debug a kernel that is already running, press `Ctrl-A C` to open the QEMU monitor and enter
+`gdbserver`.
 
 ## Development Stages
 
