@@ -1068,6 +1068,13 @@ impl<'a> Path<'a> {
                 err!(FsError::Resolve);
             }
 
+            // a removed dir can outlive its parent, leaving `..` pointing at a freed inode.
+            // while `nlink > 0`, the parent isn't empty, so it can't be removed.
+            if inner.nlink == 0 {
+                inode.unlock_put(inner);
+                err!(FsError::Resolve);
+            }
+
             // stop one level early
             if parent && rest.is_empty() {
                 inode.unlock(inner);
