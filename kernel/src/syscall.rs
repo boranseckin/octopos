@@ -292,6 +292,17 @@ pub enum Syscall {
     /// and a file cannot replace a directory (`IsDirectory`). If both paths name the same inode,
     /// nothing changes. `.` and `..` cannot be renamed or replaced (`InvalidArgument`).
     Rename = 33,
+
+    /// Returns the wall time in nanoseconds since 1970 (UTC).
+    Time = 34,
+
+    /// Sets the wall time returned by [`Time`](Syscall::Time).
+    ///
+    /// - `a0`: `u64`, the time in nanoseconds since 1970 (UTC).
+    ///
+    /// Returns 0. Fails with `InvalidArgument` if the time is before the current uptime or too far
+    /// in the future.
+    SetTime = 35,
 }
 
 impl TryFrom<usize> for Syscall {
@@ -332,6 +343,8 @@ impl TryFrom<usize> for Syscall {
             31 => Ok(Syscall::Proc),
             32 => Ok(Syscall::Seek),
             33 => Ok(Syscall::Rename),
+            34 => Ok(Syscall::Time),
+            35 => Ok(Syscall::SetTime),
             _ => Err(SysError::NotImplemented),
         }
     }
@@ -381,6 +394,8 @@ pub unsafe fn syscall(trapframe: &mut TrapFrame) {
             Syscall::Proc => sys_proc(&args),
             Syscall::Seek => sys_seek(&args),
             Syscall::Rename => sys_rename(&args),
+            Syscall::Time => sys_time(&args),
+            Syscall::SetTime => sys_set_time(&args),
         },
         Err(e) => Err(Traced::from(e)),
     };

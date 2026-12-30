@@ -70,7 +70,7 @@ pub fn main() -> ! {
             trap::init_hart();
             plic::init();
             plic::init_hart();
-            rtc::init();
+            time::init();
             proc::user_init();
             buf::init();
             virtio_disk::init();

@@ -237,6 +237,16 @@ pub mod raw {
         syscall0(Syscall::Uptime)
     }
 
+    /// Corresponds to [`Syscall::Time`].
+    pub fn time() -> isize {
+        syscall0(Syscall::Time)
+    }
+
+    /// Corresponds to [`Syscall::SetTime`].
+    pub fn set_time(time: usize) -> isize {
+        syscall1(Syscall::SetTime, time)
+    }
+
     /// Corresponds to [`Syscall::Open`].
     pub fn open(path: *const u8, flags: usize) -> isize {
         syscall2(Syscall::Open, path as usize, flags)

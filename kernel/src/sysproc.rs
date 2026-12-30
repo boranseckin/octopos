@@ -1,4 +1,5 @@
 use core::sync::atomic::Ordering;
+use core::time::Duration;
 
 use crate::abi::ProcState;
 use crate::memlayout::QEMU_POWER;
@@ -125,7 +126,19 @@ pub fn sys_kill(args: &SyscallArgs) -> Result<usize> {
 
 /// Implements [Syscall::Uptime](crate::syscall::Syscall::Uptime).
 pub fn sys_uptime(_args: &SyscallArgs) -> Result<usize> {
-    Ok(time::uptime_ns())
+    Ok(time::uptime().as_nanos() as usize)
+}
+
+/// Implements [Syscall::Time](crate::syscall::Syscall::Time).
+pub fn sys_time(_args: &SyscallArgs) -> Result<usize> {
+    Ok(time::realtime().as_nanos() as usize)
+}
+
+/// Implements [Syscall::SetTime](crate::syscall::Syscall::SetTime).
+pub fn sys_set_time(args: &SyscallArgs) -> Result<usize> {
+    let time = args.get_raw(0);
+    time::set_realtime(Duration::from_nanos(time as u64))?;
+    Ok(0)
 }
 
 const RANDOM_CHUNK: usize = 256;
