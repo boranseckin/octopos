@@ -201,13 +201,6 @@ pub fn proc_iter() -> impl Iterator<Item = Result<ProcInfo, SysError>> {
     table_iter(proc_get).filter_map(Result::transpose)
 }
 
-/// Returns the elapsed time since boot.
-///
-/// Corresponds to [`Syscall::Uptime`](kernel::abi::Syscall::Uptime).
-pub fn uptime() -> Duration {
-    Duration::from_nanos(raw::uptime() as u64)
-}
-
 /// Powers off the machine; QEMU exits with status `code`.
 ///
 /// Corresponds to [`Syscall::Poweroff`](kernel::abi::Syscall::Poweroff).

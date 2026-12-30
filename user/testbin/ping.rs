@@ -7,7 +7,7 @@ use user::prelude::*;
 
 use user::io::{Ioctl, ioctl};
 use user::net::{Socket, SocketType};
-use user::process::uptime;
+use user::time::uptime;
 
 const ICMP_ECHO_REPLY: u8 = 0;
 const ICMP_ECHO_REQUEST: u8 = 8;

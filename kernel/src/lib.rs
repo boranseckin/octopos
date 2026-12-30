@@ -37,6 +37,7 @@ pub(crate) mod syscall;
 pub(crate) mod sysfile;
 pub(crate) mod sysnet;
 pub(crate) mod sysproc;
+pub(crate) mod time;
 pub(crate) mod trampoline;
 pub(crate) mod trap;
 pub(crate) mod uart;

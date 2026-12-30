@@ -3,7 +3,7 @@
 
 use user::prelude::*;
 
-use user::process::uptime;
+use user::time::uptime;
 
 fn main(_args: Args) {
     println!("{}", uptime().as_secs());

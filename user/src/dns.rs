@@ -12,8 +12,8 @@ use kernel::abi::{Be, Ipv4Addr, NetworkHeader, SockAddr, SocketType, SysError};
 use crate::fs::{File, unlink};
 use crate::io::{Read, Write};
 use crate::net::Socket;
-use crate::process::uptime;
 use crate::random::random;
+use crate::time::uptime;
 
 const DNS_PORT: u16 = 53;
 

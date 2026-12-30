@@ -7,7 +7,8 @@ use user::prelude::*;
 
 use user::dns;
 use user::net::{Socket, SocketType};
-use user::process::{sleep, uptime};
+use user::process::sleep;
+use user::time::uptime;
 
 const USAGE: &str = "usage: ping <host> [<count>]";
 

@@ -14,6 +14,7 @@ pub mod prelude;
 pub mod process;
 pub mod random;
 pub mod syscall;
+pub mod time;
 
 mod heap;
 mod line;

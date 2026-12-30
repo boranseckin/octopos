@@ -7,7 +7,7 @@ use user::prelude::*;
 
 use user::io::{Ioctl, ioctl};
 use user::net::{InterfaceId, MacAddr, Socket, SocketType, loopback};
-use user::process::uptime;
+use user::time::uptime;
 
 const ETH_HEADER_SIZE: usize = 14;
 const ETH_MAX_FRAME: usize = 1514;

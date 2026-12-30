@@ -10,9 +10,9 @@ use user::net::{
     InterfaceId, RouteEntry, RouteKind, RouteOwner, Socket, SocketType, interface_iter, loopback,
     route_add, route_remove,
 };
-use user::process::uptime;
 use user::syscall::RawSockAddr;
 use user::syscall::raw::{self, check};
+use user::time::uptime;
 
 const ETHERTYPE_IPV4: u16 = 0x0800;
 const IPPROTO_ICMP: u8 = 1;

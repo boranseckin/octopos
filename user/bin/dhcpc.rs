@@ -11,8 +11,8 @@ use user::net::{
     RouteEntry, RouteFlag, RouteKind, RouteOwner, Socket, SocketType, UdpHeader,
     interface_set_ipv4, resolve_interface, route_add, route_remove,
 };
-use user::process::uptime;
 use user::random::random;
+use user::time::uptime;
 
 const USAGE: &str = "usage: dhcpc <dev>";
 

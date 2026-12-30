@@ -4,9 +4,10 @@ use crate::abi::ProcState;
 use crate::memlayout::QEMU_POWER;
 use crate::param::NPROC;
 use crate::proc::{self, Channel, ExitStatus, KillCause, Pid, RawProc};
-use crate::rng::rand_bytes;
+use crate::rng;
 use crate::syscall::{Result, SysError, SyscallArgs};
-use crate::trap::{TICKS, ms_to_ticks, uptime_ns};
+use crate::time;
+use crate::trap::{TICKS, ms_to_ticks};
 
 /// Operations of [`Syscall::Proc`](crate::syscall::Syscall::Proc).
 #[repr(usize)]
@@ -124,7 +125,7 @@ pub fn sys_kill(args: &SyscallArgs) -> Result<usize> {
 
 /// Implements [Syscall::Uptime](crate::syscall::Syscall::Uptime).
 pub fn sys_uptime(_args: &SyscallArgs) -> Result<usize> {
-    Ok(uptime_ns())
+    Ok(time::uptime_ns())
 }
 
 const RANDOM_CHUNK: usize = 256;
@@ -139,7 +140,7 @@ pub fn sys_random(args: &SyscallArgs) -> Result<usize> {
 
     for offset in (0..len).step_by(RANDOM_CHUNK) {
         let n = (len - offset).min(RANDOM_CHUNK);
-        rand_bytes(&mut chunk[..n]);
+        rng::rand_bytes(&mut chunk[..n]);
         proc::copy_to_user(&chunk[..n], dest + offset)?;
     }
 
