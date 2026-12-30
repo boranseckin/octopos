@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.6.0 - 2026-12-30
+
+### Breaking
+
+- The disk format changed, so existing filesystem images must be recreated.
+- The `uptime` syscall returns nanoseconds instead of milliseconds.
+- File names over 60 bytes are rejected instead of truncated.
+
+### Added
+
+- `cp`, `mv`, `grep`, `head` and `tail`.
+- Renaming files and directories.
+- `sh` runs commands from a file or standard input, ignores `#` comments and exits with the status
+  of the last command.
+- `BufReader` in the user library.
+
+### Changed
+
+- File names can be up to 60 bytes long, up from 14.
+- `uptime` has a resolution of 100 ns, and `ping` reports fractions of a millisecond.
+- `cargo run` updates the filesystem image when needed and works without network setup.
+- Tests can be run by name.
+
+### Fixed
+
+- Syscalls no longer write to read-only or copy-on-write pages.
+- Touching newly grown heap no longer kills the process when its page table doesn't exist yet.
+- Files can no longer be looked up or created in a removed directory.
+- `link` and `unlink` no longer leak inodes on some errors.
+
 ## 1.5.0 - 2026-12-23
 
 ### Breaking
