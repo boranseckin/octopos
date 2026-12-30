@@ -9,7 +9,8 @@ use crate::error::{Expected, Traced};
 use crate::fs::{FsError, Inode, InodeInner};
 use crate::kalloc;
 use crate::memlayout::{
-    KERNBASE, PCI_ECAM, PCI_MMIO, PHYSTOP, PLIC, QEMU_POWER, TRAMPOLINE, TRAPFRAME, UART0, VIRTIO0,
+    KERNBASE, PCI_ECAM, PCI_MMIO, PHYSTOP, PLIC, QEMU_POWER, RTC, TRAMPOLINE, TRAPFRAME, UART0,
+    VIRTIO0,
 };
 use crate::proc::{self, PROC_TABLE};
 use crate::riscv::{
@@ -580,6 +581,9 @@ impl Kvm {
             PGSIZE,
             PTE_R | PTE_W,
         );
+
+        // RTC
+        self.map(VA::from(RTC), PA::from(RTC), PGSIZE, PTE_R);
 
         // PLIC
         self.map(VA::from(PLIC), PA::from(PLIC), 0x400_0000, PTE_R | PTE_W);

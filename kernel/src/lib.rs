@@ -26,6 +26,7 @@ pub(crate) mod plic;
 pub(crate) mod proc;
 pub(crate) mod riscv;
 pub(crate) mod rng;
+pub(crate) mod rtc;
 pub(crate) mod sleeplock;
 pub(crate) mod spinlock;
 pub(crate) mod stack;
@@ -68,6 +69,7 @@ pub fn main() -> ! {
             trap::init_hart();
             plic::init();
             plic::init_hart();
+            rtc::init();
             proc::user_init();
             buf::init();
             virtio_disk::init();

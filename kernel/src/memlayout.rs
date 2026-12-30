@@ -5,6 +5,8 @@
  * based on qemu's hw/riscv/virt.c:
  *
  * 00001000 -- BOOT ROM, provided by qemu
+ * 00100000 -- QEMU POWER
+ * 00101000 -- RTC
  * 02000000 -- CLINT
  * 0C000000 -- PLIC
  * 10000000 -- UART0
@@ -26,6 +28,9 @@ use crate::riscv::{MAXVA, PGSIZE};
 
 // qemu test interface for power management
 pub const QEMU_POWER: usize = 0x10_0000;
+
+// goldfish real-time clock
+pub const RTC: usize = 0x10_1000;
 
 // qemu UART registers
 pub const UART0: usize = 0x1000_0000;
