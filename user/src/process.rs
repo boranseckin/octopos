@@ -205,7 +205,7 @@ pub fn proc_iter() -> impl Iterator<Item = Result<ProcInfo, SysError>> {
 ///
 /// Corresponds to [`Syscall::Uptime`](kernel::abi::Syscall::Uptime).
 pub fn uptime() -> Duration {
-    Duration::from_millis(raw::uptime() as u64)
+    Duration::from_nanos(raw::uptime() as u64)
 }
 
 /// Powers off the machine; QEMU exits with status `code`.

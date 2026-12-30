@@ -20,14 +20,21 @@ pub static TICKS: SpinLock<usize> = SpinLock::new(0, "time");
 
 const MS_PER_TICK: usize = 1000 / TICKS_PER_SEC;
 
+const NS_PER_COUNT: usize = 1_000_000_000 / TIMEBASE_HZ;
+const _: () = assert!(1_000_000_000 % TIMEBASE_HZ == 0);
+
 /// Converts milliseconds to ticks, rounding up.
 pub fn ms_to_ticks(ms: usize) -> usize {
     ms.div_ceil(MS_PER_TICK)
 }
 
-/// Converts ticks to milliseconds
-pub fn ticks_to_ms(ticks: usize) -> usize {
-    ticks.saturating_mul(MS_PER_TICK)
+/// Returns the nanoseconds since boot, read from the `time` CSR.
+///
+/// Unlike `TICKS`, this advances between timer interrupts.
+/// Use this to measure elapsed time, and `TICKS` for deadlines.
+pub fn uptime_ns() -> usize {
+    // SAFETY: timer_init enables supervisor access through `mcounteren` on every hart.
+    unsafe { time::read() * NS_PER_COUNT }
 }
 
 /// Marks the current process as killed by a fault, and prints why.

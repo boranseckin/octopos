@@ -6,7 +6,7 @@ use crate::param::NPROC;
 use crate::proc::{self, Channel, ExitStatus, KillCause, Pid, RawProc};
 use crate::rng::rand_bytes;
 use crate::syscall::{Result, SysError, SyscallArgs};
-use crate::trap::{TICKS, ms_to_ticks, ticks_to_ms};
+use crate::trap::{TICKS, ms_to_ticks, uptime_ns};
 
 /// Operations of [`Syscall::Proc`](crate::syscall::Syscall::Proc).
 #[repr(usize)]
@@ -124,8 +124,7 @@ pub fn sys_kill(args: &SyscallArgs) -> Result<usize> {
 
 /// Implements [Syscall::Uptime](crate::syscall::Syscall::Uptime).
 pub fn sys_uptime(_args: &SyscallArgs) -> Result<usize> {
-    let ticks = *TICKS.lock();
-    Ok(ticks_to_ms(ticks))
+    Ok(uptime_ns())
 }
 
 const RANDOM_CHUNK: usize = 256;

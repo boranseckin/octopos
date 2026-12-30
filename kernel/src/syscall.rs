@@ -118,7 +118,7 @@ pub enum Syscall {
     /// Returns 0.
     Sleep = 13,
 
-    /// Returns the elapsed time since boot in milliseconds.
+    /// Returns the elapsed time since boot in nanoseconds.
     Uptime = 14,
 
     /// Opens a file or device.
