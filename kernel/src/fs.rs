@@ -929,6 +929,9 @@ impl Directory {
         name: &str,
         inum: u32,
     ) -> Result<()> {
+        // verify directory is alive
+        ensure!(inner.nlink != 0, FsError::Resolve);
+
         // check the name is not present
         if let Some((_, dir)) = Self::lookup(inode, inner, name)? {
             dir.put();
