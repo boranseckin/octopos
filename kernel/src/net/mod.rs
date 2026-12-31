@@ -126,6 +126,16 @@ impl NetworkInt for u32 {
     }
 }
 
+impl NetworkInt for u64 {
+    fn to_be(self) -> Self {
+        u64::to_be(self)
+    }
+
+    fn into_be(self) -> Self {
+        u64::from_be(self)
+    }
+}
+
 /// Wrapper type for network byte order (big-endian) integers, providing methods to convert to/from
 /// host byte order.
 #[derive(Debug, Clone, Copy)]
