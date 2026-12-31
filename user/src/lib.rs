@@ -10,6 +10,7 @@ pub mod dns;
 pub mod env;
 pub mod fs;
 pub mod net;
+pub mod ntp;
 pub mod prelude;
 pub mod process;
 pub mod random;
