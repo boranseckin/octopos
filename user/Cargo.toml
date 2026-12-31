@@ -198,6 +198,13 @@ doctest = false
 bench = false
 
 [[bin]]
+name = "date"
+path = "bin/date.rs"
+test = false
+doctest = false
+bench = false
+
+[[bin]]
 name = "_testrunner"
 path = "testbin/testrunner.rs"
 test = false
