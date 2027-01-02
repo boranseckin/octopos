@@ -4,7 +4,7 @@
 use user::prelude::*;
 
 use user::io::pipe;
-use user::process::{ExitStatus, fork, sbrk, wait};
+use user::process::{ExitStatus, fork, grow, wait};
 
 /// Verify parent and child see independent copies of the same page after a write.
 fn test_basic_cow() {
@@ -44,7 +44,7 @@ fn test_fork_chain() {
 /// Write a full page of data before forking, then verify child gets the right
 /// snapshot and parent is not affected by child's overwrite.
 fn test_full_page() {
-    let base = sbrk(0x1000).expect("grow");
+    let base = grow(0x1000).expect("grow");
     let page = base as *mut u8;
 
     for i in 0..0x1000 {
@@ -76,7 +76,7 @@ fn test_full_page() {
 /// Verify that writing to a page in the child process triggers lazy allocation, and does not affect
 /// the parent process's page.
 fn test_cow_lazy() {
-    let base = sbrk(0x1000).expect("grow");
+    let base = grow(0x1000).expect("grow");
 
     if fork().expect("fork") == 0 {
         // write to the page in child, which should trigger lazy allocation
@@ -102,7 +102,7 @@ fn test_cow_lazy() {
 
 /// The kernel should copy a shared page before writing to it, like a write from the program does.
 fn test_kernel_write() {
-    let base = sbrk(0x1000).expect("grow");
+    let base = grow(0x1000).expect("grow");
     let page = unsafe { core::slice::from_raw_parts_mut(base as *mut u8, 1) };
     page[0] = 1;
 

@@ -8,13 +8,13 @@ use core::ptr;
 use user::prelude::*;
 
 use user::alloc::alloc::{alloc as raw_alloc, dealloc as raw_dealloc};
-use user::process::{ExitStatus, fork, sbrk, wait};
+use user::process::{ExitStatus, fork, grow, wait};
 
 /// Allocator unit: one 16-byte header.
 const UNIT: usize = 16;
 
 fn brk() -> usize {
-    sbrk(0).expect("sbrk(0)")
+    grow(0).expect("grow(0)")
 }
 
 fn bytes(size: usize) -> Layout {
@@ -24,7 +24,7 @@ fn bytes(size: usize) -> Layout {
 /// Freed neighbours merge: after freeing many small blocks, one block of their combined size fits
 /// in the same memory without growing the heap.
 ///
-/// Must run first. On an empty heap, the small blocks are carved back to back from fresh sbrk
+/// Must run first. On an empty heap, the small blocks are carved back to back from fresh grow
 /// memory, so they cover one contiguous range.
 fn test_free_blocks_merge() {
     const COUNT: usize = 64;
@@ -207,8 +207,8 @@ fn test_fork_isolation() {
     assert_eq!(v.len(), 1001, "parent allocation failed after fork");
 }
 
-/// A request too large for sbrk's isize returns null and leaves the heap alone, instead of
-/// wrapping to a negative sbrk that would shrink it.
+/// A request too large for grow's isize returns null and leaves the heap alone, instead of wrapping
+/// to a negative grow that would shrink it.
 fn test_huge_request() {
     let before = brk();
 

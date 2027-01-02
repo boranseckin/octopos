@@ -124,7 +124,7 @@ particular order, so it is not listed as stages. See [CHANGELOG.md](CHANGELOG.md
 5. exit(), kill(), getpid()
 6. sleep() — user-space sleep
 7. uptime() — return elapsed time since boot
-8. sbrk() — grow/shrink process heap
+8. grow() — grow/shrink process heap
 
 ### Stage 5: VirtIO & Block Layer
 
@@ -168,7 +168,7 @@ particular order, so it is not listed as stages. See [CHANGELOG.md](CHANGELOG.md
 
 ### Stage 10: Memory Optimizations
 
-1. Lazy page allocation — sbrk() pages are allocated on first access via the page fault handler
+1. Lazy page allocation — grow() pages are allocated on first access via the page fault handler
 2. Copy-on-write fork — fork() pages marked read-only with a COW bit are copied privately on first write
 
 ### Stage 11: Interactive Shell

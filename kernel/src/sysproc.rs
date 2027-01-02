@@ -81,8 +81,8 @@ pub fn sys_wait(args: &SyscallArgs) -> Result<usize> {
     Ok(*proc::wait(addr)?)
 }
 
-/// Implements [Syscall::Sbrk](crate::syscall::Syscall::Sbrk).
-pub fn sys_sbrk(args: &SyscallArgs) -> Result<usize> {
+/// Implements [Syscall::Grow](crate::syscall::Syscall::Grow).
+pub fn sys_grow(args: &SyscallArgs) -> Result<usize> {
     let size = args.get_int(0);
     let addr = args.proc().size.load(Ordering::Relaxed);
 

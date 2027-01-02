@@ -783,7 +783,7 @@ impl Uvm {
     }
 
     /// Allocates and maps user memory if process is referencing a page that was lazily allocated
-    /// in `sys_sbrk()` or a copy-on-write page.
+    /// in `sys_grow()` or a copy-on-write page.
     ///
     /// Returns the physical address, if successful.
     /// Returns err if `va` is out-of-bounds or write attempt on read-only page.

@@ -10,7 +10,7 @@ const TESTS: &[&str] = &[
     "/_pipe",
     "/_proc",
     "/_fd",
-    "/_sbrk",
+    "/_grow",
     "/_cow",
     "/_heap",
     "/_tools",

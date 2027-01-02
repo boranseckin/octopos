@@ -222,9 +222,9 @@ pub mod raw {
         syscall0(Syscall::Getpid)
     }
 
-    /// Corresponds to [`Syscall::Sbrk`].
-    pub fn sbrk(n: usize) -> isize {
-        syscall1(Syscall::Sbrk, n)
+    /// Corresponds to [`Syscall::Grow`].
+    pub fn grow(n: usize) -> isize {
+        syscall1(Syscall::Grow, n)
     }
 
     /// Corresponds to [`Syscall::Sleep`].

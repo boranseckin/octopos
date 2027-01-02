@@ -219,8 +219,8 @@ doctest = false
 bench = false
 
 [[bin]]
-name = "_sbrk"
-path = "testbin/sbrk.rs"
+name = "_grow"
+path = "testbin/grow.rs"
 test = false
 doctest = false
 bench = false

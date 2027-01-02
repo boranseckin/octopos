@@ -165,9 +165,9 @@ pub fn getpid() -> usize {
 
 /// Grows or shrinks the heap by `n` bytes and returns the previous end.
 ///
-/// Corresponds to [`Syscall::Sbrk`](kernel::abi::Syscall::Sbrk).
-pub fn sbrk(n: isize) -> Result<usize, SysError> {
-    check(raw::sbrk(n as usize))
+/// Corresponds to [`Syscall::Grow`](kernel::abi::Syscall::Grow).
+pub fn grow(n: isize) -> Result<usize, SysError> {
+    check(raw::grow(n as usize))
 }
 
 /// Sleeps for `duration` long.

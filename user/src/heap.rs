@@ -10,9 +10,9 @@ use core::alloc::{GlobalAlloc, Layout};
 use core::cell::UnsafeCell;
 use core::ptr;
 
-use crate::process::sbrk;
+use crate::process;
 
-/// Minimum number of headers to request from sbrk at once (4 KiB).
+/// Minimum number of headers to request from `process::grow` at once (4 KiB).
 const MIN_GROW_UNITS: usize = 0x1000 / size_of::<Header>();
 
 /// Free-list block header.
@@ -116,7 +116,8 @@ impl FreeList {
         }
     }
 
-    /// Calls sbrk for max(units, MIN_GROW_UNITS) headers and frees the new block into the list.
+    /// Calls process::grow for max(units, MIN_GROW_UNITS) headers and frees the new block into
+    /// the list.
     unsafe fn grow(&mut self, units: usize) -> Result<(), ()> {
         unsafe {
             let n = units.max(MIN_GROW_UNITS);
@@ -128,7 +129,7 @@ impl FreeList {
                 return Err(());
             };
 
-            let Ok(mem) = sbrk(bytes) else {
+            let Ok(mem) = process::grow(bytes) else {
                 return Err(());
             };
 

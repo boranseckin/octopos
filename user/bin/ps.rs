@@ -7,7 +7,7 @@ use user::process::proc_iter;
 
 const PID_W: usize = 5;
 const STATE_W: usize = 8; // "runnable", "sleeping"
-const SIZE_W: usize = 8; // KiB; 8 digits covers ~95 GiB of lazy sbrk
+const SIZE_W: usize = 8; // KiB; 8 digits covers ~95 GiB of lazy grow
 
 fn main(_args: Args) {
     println!(

@@ -4,13 +4,13 @@
 use user::prelude::*;
 
 use user::io::pipe;
-use user::process::{ExitStatus, KillCause, fork, sbrk, wait};
+use user::process::{ExitStatus, KillCause, fork, grow, wait};
 
 /// Memory covered by one last-level page table.
 const REGION: usize = 0x20_0000;
 
 fn test_grow() {
-    let base = sbrk(0x1000).expect("grow");
+    let base = grow(0x1000).expect("grow");
     unsafe {
         *(base as *mut u8) = 0x42;
         assert_eq!(*(base as *mut u8), 0x42);
@@ -19,7 +19,7 @@ fn test_grow() {
 
 /// Writing one byte past the grown region should kill the process.
 fn test_beyond_grow() {
-    let base = sbrk(0x1000).expect("grow");
+    let base = grow(0x1000).expect("grow");
 
     if fork().expect("fork") == 0 {
         unsafe { *((base + 0x1000) as *mut u8) = 0x42 };
@@ -35,7 +35,7 @@ fn test_beyond_grow() {
 }
 
 fn test_multi_page_grow() {
-    let base = sbrk(4 * 0x1000).expect("grow 4 pages");
+    let base = grow(4 * 0x1000).expect("grow 4 pages");
     for i in 0..4 {
         unsafe {
             *((base + i * 0x1000) as *mut u8) = i as u8;
@@ -46,10 +46,10 @@ fn test_multi_page_grow() {
 
 /// Shrinking a page that was never touched, then writing to it, should kill the process.
 fn test_shrink_untouched() {
-    let base = sbrk(0x1000).expect("grow");
+    let base = grow(0x1000).expect("grow");
 
     if fork().expect("fork") == 0 {
-        sbrk(-0x1000).expect("shrink");
+        grow(-0x1000).expect("shrink");
         unsafe { *(base as *mut u8) = 0x42 };
         unreachable!("write beyond untouched shrink");
     }
@@ -64,11 +64,11 @@ fn test_shrink_untouched() {
 
 /// Shrinking a page that was previously written to, then writing to it again, should kill the process.
 fn test_shrink_touched() {
-    let base = sbrk(0x1000).expect("grow");
+    let base = grow(0x1000).expect("grow");
 
     if fork().expect("fork") == 0 {
         unsafe { *(base as *mut u8) = 0x42 };
-        sbrk(-0x1000).expect("shrink");
+        grow(-0x1000).expect("shrink");
         unsafe { *(base as *mut u8) = 0x42 };
         unreachable!("write beyond touched shrink");
     }
@@ -83,11 +83,11 @@ fn test_shrink_touched() {
 
 /// After shrinking multiple pages, writing into any of the removed pages should kill the process.
 fn test_multi_page_shrink() {
-    let base = sbrk(4 * 0x1000).expect("grow 4 pages");
+    let base = grow(4 * 0x1000).expect("grow 4 pages");
 
     if fork().expect("fork") == 0 {
         unsafe { *((base + 3 * 0x1000) as *mut u8) = 0x42 };
-        sbrk(-4 * 0x1000).expect("shrink 4 pages");
+        grow(-4 * 0x1000).expect("shrink 4 pages");
         unsafe { *((base + 2 * 0x1000) as *mut u8) = 0x42 };
         unreachable!("write beyond multi-page shrink");
     }
@@ -103,7 +103,7 @@ fn test_multi_page_shrink() {
 /// The first access to a region that has no page table yet should allocate the page, whether it
 /// comes from the program or from the kernel on its behalf.
 fn test_untouched_regions() {
-    let base = sbrk(5 * REGION as isize).expect("grow 5 regions");
+    let base = grow(5 * REGION as isize).expect("grow 5 regions");
 
     if fork().expect("fork") == 0 {
         // the heap may already have a page table for the region that `base` is in, so skip that one
@@ -138,7 +138,7 @@ fn test_untouched_regions() {
 fn test_oom() {
     if fork().expect("fork") == 0 {
         loop {
-            let base = sbrk(0x1000).expect("grow");
+            let base = grow(0x1000).expect("grow");
             unsafe {
                 *(base as *mut u8) = 0x42;
                 assert_eq!(*(base as *mut u8), 0x42);
@@ -159,37 +159,37 @@ fn test_oom() {
 fn test_grow_limit() {
     const TRAPFRAME: usize = (1 << 38) - 2 * 0x1000;
 
-    let size = sbrk(0).expect("size");
+    let size = grow(0).expect("size");
     let room = (TRAPFRAME - size) as isize;
 
     assert_eq!(
-        sbrk(room + 1),
+        grow(room + 1),
         Err(SysError::OutOfMemory),
         "grew into the trapframe"
     );
     assert_eq!(
-        sbrk(isize::MAX),
+        grow(isize::MAX),
         Err(SysError::OutOfMemory),
         "grew past the address space"
     );
-    assert_eq!(sbrk(0), Ok(size), "failed growth changed the size");
+    assert_eq!(grow(0), Ok(size), "failed growth changed the size");
 
-    sbrk(room).expect("grow up to the trapframe");
+    grow(room).expect("grow up to the trapframe");
     assert_eq!(
-        sbrk(1),
+        grow(1),
         Err(SysError::OutOfMemory),
         "grew into the trapframe"
     );
-    sbrk(-room).expect("shrink back");
+    grow(-room).expect("shrink back");
 }
 
 /// Shrinking by more than the process has should fail, even by the most negative value.
 fn test_shrink_limit() {
-    let size = sbrk(0).expect("size");
+    let size = grow(0).expect("size");
 
-    assert_eq!(sbrk(-(size as isize) - 1), Err(SysError::InvalidArgument));
-    assert_eq!(sbrk(isize::MIN), Err(SysError::InvalidArgument));
-    assert_eq!(sbrk(0), Ok(size), "failed shrink changed the size");
+    assert_eq!(grow(-(size as isize) - 1), Err(SysError::InvalidArgument));
+    assert_eq!(grow(isize::MIN), Err(SysError::InvalidArgument));
+    assert_eq!(grow(0), Ok(size), "failed shrink changed the size");
 }
 
 fn main(_args: Args) {

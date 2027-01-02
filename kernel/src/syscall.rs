@@ -112,7 +112,7 @@ pub enum Syscall {
     ///
     /// Growth is lazy: pages are allocated when first touched. Success therefore does not reserve
     /// any memory, and a process that touches a page when none is left is killed with a fault.
-    Sbrk = 12,
+    Grow = 12,
 
     /// Sleeps for at least a number of milliseconds.
     ///
@@ -324,7 +324,7 @@ impl TryFrom<usize> for Syscall {
             9 => Ok(Syscall::Chdir),
             10 => Ok(Syscall::Dup),
             11 => Ok(Syscall::Getpid),
-            12 => Ok(Syscall::Sbrk),
+            12 => Ok(Syscall::Grow),
             13 => Ok(Syscall::Sleep),
             14 => Ok(Syscall::Uptime),
             15 => Ok(Syscall::Open),
@@ -375,7 +375,7 @@ pub unsafe fn syscall(trapframe: &mut TrapFrame) {
             Syscall::Chdir => sys_chdir(&args),
             Syscall::Dup => sys_dup(&args),
             Syscall::Getpid => sys_getpid(&args),
-            Syscall::Sbrk => sys_sbrk(&args),
+            Syscall::Grow => sys_grow(&args),
             Syscall::Sleep => sys_sleep(&args),
             Syscall::Uptime => sys_uptime(&args),
             Syscall::Open => sys_open(&args),
