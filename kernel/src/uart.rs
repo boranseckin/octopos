@@ -177,7 +177,7 @@ pub fn write_sync(buf: &[u8]) {
 /// Called if the UART has finished transmitting a character or if there is an input character
 /// waiting to be read.
 pub fn handle_interrupt() {
-    {
+    let channel = {
         let mut uart = UART.lock();
 
         // acknowledge the interrupt
@@ -186,10 +186,17 @@ pub fn handle_interrupt() {
         if (uart.read_reg(LSR) & LSR_TX_IDLE) != 0 {
             // UART finished transmitting, wake up the sending thread.
             uart.tx_busy = false;
-            proc::wakeup(Channel::Buffer(&uart.tx_channel as *const _ as usize));
+            Some(Channel::Buffer(&uart.tx_channel as *const _ as usize))
+        } else {
+            None
         }
+    };
 
-        // drop uart lock
+    // wake up only after releasing uart lock. `wakeup()` takes every proc's lock, so it would
+    // deadlock with a hart that is printing (waiting for the uart lock) while holding its own lock.
+
+    if let Some(channel) = channel {
+        proc::wakeup(channel);
     }
 
     // read and process incoming characters, if any
