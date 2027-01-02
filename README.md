@@ -8,7 +8,7 @@ The kernel boots, initializes all subsystems, and runs a full userspace environm
 shell with pipes, redirections, background jobs, and an interactive line editor with persistent
 history. Memory management includes lazy page allocation and copy-on-write fork. An e1000 driver and
 a small IPv4 stack (ARP, ICMP, UDP, routing) let it get an address over DHCP, resolve names over
-DNS, and ping hosts.
+DNS, set its clock over NTP, and ping hosts.
 
 Run the test suite with `./scripts/test.sh`. It boots a separate image that runs every program in
 `user/testbin/` and powers off.

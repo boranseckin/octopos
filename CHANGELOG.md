@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Breaking
+
+- `uptime` in the user library moved from `user::process` to `user::time`.
+
+### Added
+
+- A wall clock that starts from the hardware clock, with syscalls to read and set it.
+- `date`, which prints or sets the time.
+- `ntpd`, which starts at boot and keeps the clock correct over the network.
+- `DateTime` in the user library.
+
 ## 1.6.0 - 2026-12-30
 
 ### Breaking
