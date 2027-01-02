@@ -4,7 +4,7 @@
 use user::prelude::*;
 
 use user::io::pipe;
-use user::process::{ExitStatus, KillCause, fork, grow, wait};
+use user::process::{ExitStatus, KillCause, fork, grow, grow_eager, wait};
 
 /// Memory covered by one last-level page table.
 const REGION: usize = 0x20_0000;
@@ -192,6 +192,48 @@ fn test_shrink_limit() {
     assert_eq!(grow(0), Ok(size), "failed shrink changed the size");
 }
 
+/// Eagerly grown pages should be zeroed and writable.
+fn test_eager_grow() {
+    const SIZE: usize = 4 * 0x1000;
+
+    let base = grow_eager(SIZE as isize).expect("grow 4 pages");
+    let pages = unsafe { core::slice::from_raw_parts_mut(base as *mut u8, SIZE) };
+
+    assert!(pages.iter().all(|&b| b == 0), "new pages are not zeroed");
+    pages.fill(0x42);
+    assert!(pages.iter().all(|&b| b == 0x42), "pages lost a write");
+
+    grow(-(SIZE as isize)).expect("shrink");
+}
+
+/// Eager growth should have the same limits as lazy growth.
+fn test_eager_limit() {
+    let size = grow(0).expect("size");
+
+    assert_eq!(grow_eager(isize::MAX), Err(SysError::OutOfMemory));
+    assert_eq!(grow_eager(isize::MIN), Err(SysError::InvalidArgument));
+    assert_eq!(grow(0), Ok(size), "failed growth changed the size");
+}
+
+/// Running out of memory during eager growth should fail instead of killing the process, leave the
+/// size alone and give back every page it took.
+fn test_eager_oom() {
+    /// More than the 128 MiB of RAM.
+    const TOO_LARGE: isize = 256 << 20;
+    /// More than half of RAM, so it only fits if the failed growth gave its pages back.
+    const MOST: isize = 80 << 20;
+
+    let size = grow(0).expect("size");
+
+    for _ in 0..2 {
+        assert_eq!(grow_eager(TOO_LARGE), Err(SysError::OutOfMemory));
+        assert_eq!(grow(0), Ok(size), "failed growth changed the size");
+
+        assert_eq!(grow_eager(MOST), Ok(size), "failed growth leaked pages");
+        grow(-MOST).expect("shrink");
+    }
+}
+
 fn main(_args: Args) {
     test_grow();
     test_beyond_grow();
@@ -202,6 +244,9 @@ fn main(_args: Args) {
     test_multi_page_shrink();
     test_shrink_limit();
     test_untouched_regions();
+    test_eager_grow();
+    test_eager_limit();
+    test_eager_oom();
     test_oom();
 }
 

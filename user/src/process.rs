@@ -164,10 +164,23 @@ pub fn getpid() -> usize {
 }
 
 /// Grows or shrinks the heap by `n` bytes and returns the previous end.
+/// Pages are allocated lazily upon first access. For immediate allocation, use [`grow_eager`]
+/// instead.
 ///
 /// Corresponds to [`Syscall::Grow`](kernel::abi::Syscall::Grow).
 pub fn grow(n: isize) -> Result<usize, SysError> {
-    check(raw::grow(n as usize))
+    check(raw::grow(n as usize, false))
+}
+
+/// Like [`grow`], but allocates the new pages immediately, failing with `OutOfMemory` if there
+/// aren't enough.
+///
+/// Only whole new pages are allocated. If the heap ended partway through a page that was never
+/// touched, that page stays lazy.
+///
+/// Corresponds to [`Syscall::Grow`](kernel::abi::Syscall::Grow).
+pub fn grow_eager(n: isize) -> Result<usize, SysError> {
+    check(raw::grow(n as usize, true))
 }
 
 /// Sleeps for `duration` long.

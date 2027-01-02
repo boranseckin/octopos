@@ -84,9 +84,15 @@ pub fn sys_wait(args: &SyscallArgs) -> Result<usize> {
 /// Implements [Syscall::Grow](crate::syscall::Syscall::Grow).
 pub fn sys_grow(args: &SyscallArgs) -> Result<usize> {
     let size = args.get_int(0);
+    let flags = args.get_raw(1);
+
+    if flags & !1 != 0 {
+        err!(SysError::InvalidArgument);
+    }
+
     let addr = args.proc().size.load(Ordering::Relaxed);
 
-    unsafe { proc::grow(size)? };
+    unsafe { proc::grow(size, flags & 1 == 1)? };
     Ok(addr)
 }
 

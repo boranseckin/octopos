@@ -106,12 +106,15 @@ pub enum Syscall {
     /// Grows or shrinks the calling process's heap.
     ///
     /// - `a0`: `isize`, the change in bytes.
+    /// - `a1`: `usize`, flags: bit 0 allocates the new pages immediately. Other bits must be 0.
     ///
     /// Returns the previous end of the heap. Fails with `OutOfMemory` if the heap would exceed the
-    /// address space, or `InvalidArgument` if the size would be negative.
+    /// address space or eager growth runs out of free pages, or `InvalidArgument` if the size would
+    /// be negative.
     ///
-    /// Growth is lazy: pages are allocated when first touched. Success therefore does not reserve
-    /// any memory, and a process that touches a page when none is left is killed with a fault.
+    /// Growth is lazy by default: pages are allocated when first touched. Success therefore does
+    /// not reserve any memory, and a process that touches a page when none is left is killed with
+    /// a fault.
     Grow = 12,
 
     /// Sleeps for at least a number of milliseconds.

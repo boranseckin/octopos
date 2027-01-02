@@ -1080,11 +1080,12 @@ where
 /// Grows or shrinks the current process's memory by `n` bytes.
 /// The new size is reflected in `proc.size` and returned.
 ///
-/// Growth is lazy: `vmfault()` allocates each page when it is first touched.
+/// Pages are allocated only if `eager` is set. Otherwise, `vmfault()` allocates each page when it
+/// is first touched.
 ///
 /// # Safety
 /// The caller must ensure exclusive access to the process's memory.
-pub unsafe fn grow(n: isize) -> Result<usize> {
+pub unsafe fn grow(n: isize, eager: bool) -> Result<usize> {
     let (proc, data) = current_proc_and_data_mut();
 
     let old_size = proc.size.load(Ordering::Relaxed);
@@ -1099,8 +1100,9 @@ pub unsafe fn grow(n: isize) -> Result<usize> {
     }
 
     if new_size < old_size {
-        let size = data.pagetable_mut().dealloc(old_size, new_size);
-        debug_assert_eq!(size, new_size);
+        data.pagetable_mut().dealloc(old_size, new_size);
+    } else if eager {
+        data.pagetable_mut().alloc(old_size, new_size, PTE_W)?;
     }
 
     proc.size.store(new_size, Ordering::Relaxed);

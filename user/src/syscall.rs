@@ -223,8 +223,8 @@ pub mod raw {
     }
 
     /// Corresponds to [`Syscall::Grow`].
-    pub fn grow(n: usize) -> isize {
-        syscall1(Syscall::Grow, n)
+    pub fn grow(n: usize, eager: bool) -> isize {
+        syscall2(Syscall::Grow, n, eager as usize)
     }
 
     /// Corresponds to [`Syscall::Sleep`].
