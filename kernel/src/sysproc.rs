@@ -86,7 +86,7 @@ pub fn sys_sbrk(args: &SyscallArgs) -> Result<usize> {
     let size = args.get_int(0);
     let addr = args.proc().size.load(Ordering::Relaxed);
 
-    unsafe { proc::grow(size, size >= 0)? };
+    unsafe { proc::grow(size)? };
     Ok(addr)
 }
 

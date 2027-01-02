@@ -30,7 +30,6 @@ pub static INIT_PROC: OnceLock<&Proc> = OnceLock::new();
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcError {
     OutOfProc,
-    InvalidSize,
     Vm(VmError),
     Sys(SysError),
 }
@@ -1078,40 +1077,34 @@ where
     inner.state = ProcState::Runnable;
 }
 
-/// Grows or shrinks user memory by `n` bytes.
+/// Grows or shrinks the current process's memory by `n` bytes.
 /// The new size is reflected in `proc.size` and returned.
 ///
-/// If `lazy` is set, positive change in `n` will update the process size but will not immediately
-/// allocate memory. This memory will be allocated only when the process accesses it, causing a page
-/// fault and invoking the lazy allocation logic in `trap.rs`.
+/// Growth is lazy: `vmfault()` allocates each page when it is first touched.
 ///
 /// # Safety
 /// The caller must ensure exclusive access to the process's memory.
-pub unsafe fn grow(n: isize, lazy: bool) -> Result<usize> {
+pub unsafe fn grow(n: isize) -> Result<usize> {
     let (proc, data) = current_proc_and_data_mut();
 
-    let mut size = proc.size.load(Ordering::Relaxed);
+    let old_size = proc.size.load(Ordering::Relaxed);
 
-    if n > 0 {
-        if lazy {
-            // TODO: make sure page-aligned
-            size += n as usize;
-        } else {
-            size = data
-                .pagetable_mut()
-                .alloc(size, size + (n as usize), PTE_W)?;
-        }
-    } else if n < 0 {
-        let shrink = (-n) as usize;
-        if shrink > size {
-            err!(ProcError::InvalidSize);
-        }
+    let Some(new_size) = old_size.checked_add_signed(n) else {
+        err!(SysError::InvalidArgument);
+    };
 
-        size = data.pagetable_mut().dealloc(size, size - shrink);
+    // checks upper bound, stops heap to extend over to trapframe
+    if new_size > TRAPFRAME {
+        err!(SysError::OutOfMemory);
     }
 
-    proc.size.store(size, Ordering::Relaxed);
-    Ok(size)
+    if new_size < old_size {
+        let size = data.pagetable_mut().dealloc(old_size, new_size);
+        debug_assert_eq!(size, new_size);
+    }
+
+    proc.size.store(new_size, Ordering::Relaxed);
+    Ok(new_size)
 }
 
 /// Crates a new process, copying the parent.

@@ -154,13 +154,53 @@ fn test_oom() {
     );
 }
 
+/// Growing into the trapframe and trampoline should fail and leave the size alone.
+/// Otherwise, shrinking again would free the trampoline.
+fn test_grow_limit() {
+    const TRAPFRAME: usize = (1 << 38) - 2 * 0x1000;
+
+    let size = sbrk(0).expect("size");
+    let room = (TRAPFRAME - size) as isize;
+
+    assert_eq!(
+        sbrk(room + 1),
+        Err(SysError::OutOfMemory),
+        "grew into the trapframe"
+    );
+    assert_eq!(
+        sbrk(isize::MAX),
+        Err(SysError::OutOfMemory),
+        "grew past the address space"
+    );
+    assert_eq!(sbrk(0), Ok(size), "failed growth changed the size");
+
+    sbrk(room).expect("grow up to the trapframe");
+    assert_eq!(
+        sbrk(1),
+        Err(SysError::OutOfMemory),
+        "grew into the trapframe"
+    );
+    sbrk(-room).expect("shrink back");
+}
+
+/// Shrinking by more than the process has should fail, even by the most negative value.
+fn test_shrink_limit() {
+    let size = sbrk(0).expect("size");
+
+    assert_eq!(sbrk(-(size as isize) - 1), Err(SysError::InvalidArgument));
+    assert_eq!(sbrk(isize::MIN), Err(SysError::InvalidArgument));
+    assert_eq!(sbrk(0), Ok(size), "failed shrink changed the size");
+}
+
 fn main(_args: Args) {
     test_grow();
     test_beyond_grow();
+    test_grow_limit();
     test_multi_page_grow();
     test_shrink_touched();
     test_shrink_untouched();
     test_multi_page_shrink();
+    test_shrink_limit();
     test_untouched_regions();
     test_oom();
 }

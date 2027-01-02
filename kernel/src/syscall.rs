@@ -107,8 +107,11 @@ pub enum Syscall {
     ///
     /// - `a0`: `isize`, the change in bytes.
     ///
-    /// Returns the previous end of the heap. Growth is lazy: pages are allocated when first
-    /// touched, so running out of memory kills the process with a fault instead of failing here.
+    /// Returns the previous end of the heap. Fails with `OutOfMemory` if the heap would exceed the
+    /// address space, or `InvalidArgument` if the size would be negative.
+    ///
+    /// Growth is lazy: pages are allocated when first touched. Success therefore does not reserve
+    /// any memory, and a process that touches a page when none is left is killed with a fault.
     Sbrk = 12,
 
     /// Sleeps for at least a number of milliseconds.
@@ -585,7 +588,6 @@ impl From<ProcError> for SysError {
     fn from(e: ProcError) -> Self {
         match e {
             ProcError::OutOfProc => SysError::ResourceUnavailable,
-            ProcError::InvalidSize => SysError::InvalidArgument,
             ProcError::Vm(e) => e.into(),
             ProcError::Sys(e) => e,
         }
