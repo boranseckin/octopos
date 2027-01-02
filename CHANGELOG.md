@@ -5,6 +5,7 @@
 ### Breaking
 
 - `uptime` in the user library moved from `user::process` to `user::time`.
+- The `sbrk` syscall and its user library function are now called `grow`.
 
 ### Added
 
@@ -12,6 +13,12 @@
 - `date`, which prints or sets the time.
 - `ntpd`, which starts at boot and keeps the clock correct over the network.
 - `DateTime` in the user library.
+- `grow_eager`, which allocates heap memory immediately and fails if there isn't enough.
+
+### Fixed
+
+- Programs can no longer crash the kernel by growing or shrinking their heap past its limits.
+- A possible deadlock between printing in the kernel and the UART interrupt.
 
 ## 1.6.0 - 2026-12-30
 
