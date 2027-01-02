@@ -2,6 +2,11 @@
 
 xv6 for RISC-V in Rust
 
+[![octopos booting and running a shell session][demo-gif]][demo-mp4]
+
+[demo-gif]: https://file.boranseckin.com/s/octopos/demo.gif
+[demo-mp4]: https://file.boranseckin.com/s/octopos/demo.mp4
+
 ## Current State
 
 The kernel boots, initializes all subsystems, and runs a full userspace environment including a
