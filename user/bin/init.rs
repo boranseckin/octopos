@@ -11,6 +11,24 @@ use user::io::{CONSOLE, close, dup};
 use user::net::interface_iter;
 use user::process::{exec, fork, sleep, wait};
 
+/// Starts a program in the background, with its stdout written to `log`.
+/// `argv[0]` is the name of the program in `/`.
+fn spawn_logged(argv: &[&str], log: &str) -> Result<(), SysError> {
+    if fork()? == 0 {
+        close(Fd::STDOUT).expect("stdout to be open");
+
+        // Takes the lowest free fd, which is the stdout that was just closed.
+        // into_fd() to keep the file open for the program.
+        File::create(log)
+            .or_exit("init: failed to create log file")
+            .into_fd();
+
+        let err = exec(&format!("/{}", argv[0]), argv);
+        exit_with_msg(format_args!("init: exec {} failed ({err})", argv[0]));
+    }
+    Ok(())
+}
+
 fn main(_args: Args) {
     // The console must stay open as fd 0 for the life of init and everything it forks, so it is
     // released from `File` ownership instead of being closed on drop.
@@ -40,8 +58,26 @@ fn main(_args: Args) {
     if !test_mode {
         match mkdir("/log") {
             Ok(_) | Err(SysError::AlreadyExists) => {
-                if let Err(e) = init_dhcpc() {
-                    eprintln!("init: dhcpc failed ({e})");
+                for interface in interface_iter() {
+                    let interface = match interface {
+                        Ok(i) if i.is_loopback() => continue,
+                        Ok(i) => i,
+                        Err(e) => {
+                            eprintln!("init: cannot list interfaces ({e})");
+                            break;
+                        }
+                    };
+                    if let Err(e) = spawn_logged(
+                        &["dhcpc", interface.name()],
+                        &format!("/log/dhcpc.{}", interface.id),
+                    ) {
+                        eprintln!("init: cannot start dhcpc ({e})");
+                        break;
+                    }
+                }
+
+                if let Err(e) = spawn_logged(&["ntpd"], "/log/ntpd") {
+                    eprintln!("init: cannot start ntpd ({e})");
                 }
             }
             Err(e) => eprintln!("init: mkdir /log failed ({e})"),
@@ -84,24 +120,3 @@ fn main(_args: Args) {
 }
 
 user::entry!(main);
-
-fn init_dhcpc() -> Result<(), SysError> {
-    for interface in interface_iter() {
-        let interface = interface?;
-        if interface.is_loopback() {
-            continue;
-        }
-
-        if fork()? == 0 {
-            close(Fd::STDOUT).expect("stdout to be open");
-            // Takes the lowest free fd, which is the stdout just closed.
-            File::create(&format!("/log/dhcpc.{}", interface.id))
-                .or_exit("init: failed to create dhcpc file")
-                .into_fd();
-            let err = exec("/dhcpc", &["dhcpc", interface.name()]);
-            exit_with_msg(format_args!("init: exec dhcpc failed ({err})"));
-        }
-    }
-
-    Ok(())
-}
